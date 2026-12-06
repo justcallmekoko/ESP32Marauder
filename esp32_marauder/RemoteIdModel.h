@@ -108,6 +108,11 @@ struct RemoteIdListWindow {
   size_t count = 0;
 };
 
+struct RemoteIdControlSelection {
+  size_t row = 0;
+  bool exitSelected = false;
+};
+
 enum class RemoteIdLayout : uint8_t {
   Compact,
   ListOnly,
@@ -152,6 +157,9 @@ size_t remoteIdListSelectionForDisplay(uint16_t width, uint16_t height,
 size_t remoteIdMoveListSelection(uint16_t width, uint16_t height,
                                  size_t recordCount, size_t currentSelection,
                                  int8_t direction);
+RemoteIdControlSelection remoteIdMoveControlSelection(
+    uint16_t width, uint16_t height, size_t recordCount,
+    size_t currentSelection, bool exitSelected, int8_t direction);
 float remoteIdDistanceMeters(int32_t latAE7, int32_t lonAE7,
                              int32_t latBE7, int32_t lonBE7);
 float remoteIdBearingDegrees(int32_t latAE7, int32_t lonAE7,

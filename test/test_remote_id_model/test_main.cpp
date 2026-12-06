@@ -155,6 +155,22 @@ void test_list_selection_clamps_and_wraps_visible_rows() {
       128, 64, 10, 9, 1));
 }
 
+void test_button_selection_includes_exit_action() {
+  RemoteIdControlSelection selection = remoteIdMoveControlSelection(
+      128, 128, 10, 9, false, 1);
+  TEST_ASSERT_TRUE(selection.exitSelected);
+  selection = remoteIdMoveControlSelection(
+      128, 128, 10, selection.row, selection.exitSelected, 1);
+  TEST_ASSERT_FALSE(selection.exitSelected);
+  TEST_ASSERT_EQUAL_UINT32(5, selection.row);
+  selection = remoteIdMoveControlSelection(
+      128, 128, 10, selection.row, selection.exitSelected, -1);
+  TEST_ASSERT_TRUE(selection.exitSelected);
+
+  selection = remoteIdMoveControlSelection(128, 64, 0, 0, false, 1);
+  TEST_ASSERT_TRUE(selection.exitSelected);
+}
+
 void test_distance_formatter_uses_kilometers() {
   char text[16] = {};
   remoteIdFormatDistanceKm(1234.0f, text, sizeof(text));
@@ -353,6 +369,7 @@ int main(int, char**) {
   RUN_TEST(test_live_list_hit_test_tracks_latest_visible_records);
   RUN_TEST(test_live_list_windows_cover_small_official_displays);
   RUN_TEST(test_list_selection_clamps_and_wraps_visible_rows);
+  RUN_TEST(test_button_selection_includes_exit_action);
   RUN_TEST(test_distance_formatter_uses_kilometers);
   RUN_TEST(test_navigation_distance_formatter_uses_readable_units);
   RUN_TEST(test_grid_radius_formatter_switches_to_kilometers);

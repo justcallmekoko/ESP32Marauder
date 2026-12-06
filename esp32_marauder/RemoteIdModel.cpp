@@ -275,6 +275,34 @@ size_t remoteIdMoveListSelection(uint16_t width, uint16_t height,
   return currentSelection;
 }
 
+RemoteIdControlSelection remoteIdMoveControlSelection(
+    uint16_t width, uint16_t height, size_t recordCount,
+    size_t currentSelection, bool exitSelected, int8_t direction) {
+  RemoteIdControlSelection selection;
+  const RemoteIdListWindow window =
+      remoteIdListWindowForDisplay(width, height, recordCount);
+  if (window.count == 0) {
+    selection.exitSelected = true;
+    return selection;
+  }
+  const size_t first = window.first;
+  const size_t last = first + window.count - 1;
+  if (exitSelected) {
+    selection.row = direction < 0 ? last : first;
+    return selection;
+  }
+  selection.row = remoteIdListSelectionForDisplay(
+      width, height, recordCount, currentSelection);
+  if ((direction < 0 && selection.row == first) ||
+      (direction > 0 && selection.row == last)) {
+    selection.exitSelected = true;
+    return selection;
+  }
+  selection.row = remoteIdMoveListSelection(
+      width, height, recordCount, selection.row, direction);
+  return selection;
+}
+
 float remoteIdDistanceMeters(int32_t latAE7, int32_t lonAE7,
                              int32_t latBE7, int32_t lonBE7) {
   const double latA = latAE7 * 1e-7 * kDegToRad;

@@ -1105,8 +1105,7 @@ void MenuFunctions::main(uint32_t currentTime)
                   if (wifi_scan_obj.activity_page < DUAL_BAND_CHANNELS / CHAN_PER_PAGE) {
                     wifi_scan_obj.activity_page++;
                   }
-                #endif
-                wifi_scan_obj.drawChannelLine();
+                #endif                wifi_scan_obj.drawChannelLine();
               }
             }
         #endif
@@ -1213,6 +1212,15 @@ void MenuFunctions::main(uint32_t currentTime)
       #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
       if (this->isKeyPressed('/') || this->isKeyPressed('d') || this->isKeyPressed('D')) {
       #endif
+        // Keep right/forward useful while the live detector owns the screen.
+        // Center still opens the highlighted row, but right provides the same
+        // action on five-button devices such as the Marauder Mini v3.
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL &&
+            wifi_scan_obj.openRemoteIdSelection()) {
+          x = -1;
+          y = -1;
+          return;
+        }
         #ifdef HAS_FACES_KEYBOARD
         if (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
             wifi_scan_obj.currentScanMode != WIFI_CONNECTED) {
@@ -1244,6 +1252,29 @@ void MenuFunctions::main(uint32_t currentTime)
       #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
       if (this->isKeyPressed(',') || this->isKeyPressed('a') || this->isKeyPressed('A')) {
       #endif
+        // Left is always Back in Remote ID views. From a target it returns to
+        // the still-running list; from the list it stops the detector and
+        // restores the menu. This avoids trapping button-only devices in a
+        // list whose only selectable items are aircraft.
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET &&
+            wifi_scan_obj.showRemoteIdList()) {
+          x = -1;
+          y = -1;
+          return;
+        }
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) {
+          wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+          #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+            display_obj.tft.setRotation(SCREEN_ORIENTATION);
+            display_obj.clearScreen();
+          #else
+            display_obj.init();
+          #endif
+          changeMenu(current_menu, true);
+          x = -1;
+          y = -1;
+          return;
+        }
         #ifdef HAS_FACES_KEYBOARD
         if (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
             wifi_scan_obj.currentScanMode != WIFI_CONNECTED) {
@@ -1273,6 +1304,25 @@ void MenuFunctions::main(uint32_t currentTime)
             || this->isKeyPressed('n') || this->isKeyPressed('N')
           #endif
       ) {
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET &&
+            wifi_scan_obj.showRemoteIdList()) {
+          x = -1;
+          y = -1;
+          return;
+        }
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) {
+          wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+          #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+            display_obj.tft.setRotation(SCREEN_ORIENTATION);
+            display_obj.clearScreen();
+          #else
+            display_obj.init();
+          #endif
+          changeMenu(current_menu, true);
+          x = -1;
+          y = -1;
+          return;
+        }
         if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF) {
           if (current_menu->parentMenu != NULL) {
             this->changeMenu(current_menu->parentMenu, true);
@@ -1282,9 +1332,24 @@ void MenuFunctions::main(uint32_t currentTime)
       #endif
 
       #ifdef MARAUDER_POOM
-      if (b_btn.justPressed() && wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF &&
-          current_menu->parentMenu != NULL) {
-        this->changeMenu(current_menu->parentMenu, true);
+      if (b_btn.justPressed()) {
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET &&
+            wifi_scan_obj.showRemoteIdList()) {
+          x = -1;
+          y = -1;
+          return;
+        }
+        if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) {
+          wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+          display_obj.init();
+          changeMenu(current_menu, true);
+          x = -1;
+          y = -1;
+          return;
+        }
+        if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF &&
+            current_menu->parentMenu != NULL)
+          this->changeMenu(current_menu->parentMenu, true);
       }
       #endif
 
@@ -1931,8 +1996,7 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
             size_t len = strlen(buffer);
             if (len) buffer[len - 1] = '\0';
           } else if (key >= 32 && key <= 126) {
-            size_t len = strlen(buffer);
-            if (len + 1 < bufLen) {
+            size_t len = strlen(buffer);            if (len + 1 < bufLen) {
               buffer[len] = (char)key;
               buffer[len + 1] = '\0';
             }
@@ -2823,8 +2887,7 @@ void MenuFunctions::buildGeofenceMenu() {
     this->addNodes(&geofenceMenu, label.c_str(), configured ? TFTGREEN : TFTLIGHTGREY, GPS_MENU, [this, i]() {
       this->buildGeofenceActionMenu(i);
     });
-  }
-  // A full display reinitialization clears keyboard/status font state and
+  }  // A full display reinitialization clears keyboard/status font state and
   // guarantees newly persisted labels are visible immediately.
   this->changeMenu(&geofenceMenu, false);
 }
@@ -3715,8 +3778,7 @@ void MenuFunctions::buildWiFiGeneralMenu()
   #endif
   this->addNodes(&wifiGeneralMenu, text_table1[28], TFTSILVER, CLEAR_ICO, [this]() {
     this->changeMenu(&clearSSIDsMenu, true);
-    wifi_scan_obj.RunClearSSIDs();
-  });
+    wifi_scan_obj.RunClearSSIDs();  });
   this->addNodes(&wifiGeneralMenu, text_table1[29], TFTDARKGREY, CLEAR_ICO, [this]() {
     this->changeMenu(&clearAPsMenu, true);
     wifi_scan_obj.RunClearAPs();
@@ -4607,7 +4669,6 @@ void MenuFunctions::buildBluetoothAttackMenu()
         });*/
 
         int menu_limit = airtags->size();
-
         // Create the menu nodes for all of the list items
         for (int i = 0; i < menu_limit; i++) {
           uint8_t node_color = rssiToMenuColor(airtags->get(i).rssi);
@@ -5499,8 +5560,7 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
 
       case MenuBuildKind::BLUETOOTH_SNIFFER:
         this->addNodes(menu, text09, TFTLIGHTGREY, 0, [this]() {
-          this->changeMenu(bluetoothSnifferMenu.parentMenu, true);
-        });
+          this->changeMenu(bluetoothSnifferMenu.parentMenu, true);        });
         this->addNodes(menu, text_table1[34], TFTGREEN, BLUETOOTH_SNIFF, [this]() {
           display_obj.clearScreen();
           this->drawStatusBar();

@@ -406,12 +406,21 @@ bool WiFiScan::openRemoteIdTargetAt(int16_t x, int16_t y) {
 
 bool WiFiScan::moveRemoteIdSelection(int8_t direction) {
   #ifdef HAS_SCREEN
-    if (currentScanMode != REMOTE_ID_SCAN_ALL ||
-        remote_id_display_count == 0)
-      return false;
-    remote_id_display_selection = remoteIdMoveListSelection(
-        SCREEN_WIDTH, SCREEN_HEIGHT, remote_id_display_count,
-        remote_id_display_selection, direction);
+    if (currentScanMode != REMOTE_ID_SCAN_ALL) return false;
+    #if defined(HAS_BUTTONS) && !defined(HAS_TOUCH)
+      const RemoteIdControlSelection selection =
+          remoteIdMoveControlSelection(
+              SCREEN_WIDTH, SCREEN_HEIGHT, remote_id_display_count,
+              remote_id_display_selection, remote_id_exit_selected,
+              direction);
+      remote_id_display_selection = selection.row;
+      remote_id_exit_selected = selection.exitSelected;
+    #else
+      if (remote_id_display_count == 0) return false;
+      remote_id_display_selection = remoteIdMoveListSelection(
+          SCREEN_WIDTH, SCREEN_HEIGHT, remote_id_display_count,
+          remote_id_display_selection, direction);
+    #endif
     remote_id_last_render_ms = 0;
     renderRemoteIdGlobal();
     return true;
@@ -424,7 +433,7 @@ bool WiFiScan::moveRemoteIdSelection(int8_t direction) {
 bool WiFiScan::openRemoteIdSelection() {
   #ifdef HAS_SCREEN
     if (currentScanMode != REMOTE_ID_SCAN_ALL ||
-        remote_id_display_count == 0)
+        remote_id_display_count == 0 || remote_id_exit_selected)
       return false;
     return openRemoteIdDisplayedIndex(remote_id_display_selection);
   #else
@@ -461,6 +470,7 @@ void WiFiScan::clearRemoteIds() {
   #ifdef HAS_SCREEN
     remote_id_display_count = 0;
     remote_id_display_selection = 0;
+    remote_id_exit_selected = false;
   #endif
   portEXIT_CRITICAL(&remote_id_mux);
 }
@@ -665,6 +675,7 @@ void WiFiScan::renderRemoteIdGlobal() {
       RemoteIdDisplayIdentity priorSelection;
       const bool hadPriorSelection =
           remote_id_display_count != 0 &&
+          !remote_id_exit_selected &&
           remote_id_display_selection < remote_id_display_count;
       if (hadPriorSelection)
         priorSelection =
@@ -703,12 +714,39 @@ void WiFiScan::renderRemoteIdGlobal() {
     display_obj.tft.setTextSize(1);
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
     display_obj.tft.setCursor(2, top + 2);
-    if (SCREEN_WIDTH < 180)
-      display_obj.tft.print("RID " + String(recordCount) +
-                            " CH" + String(set_channel));
-    else
+    if (SCREEN_WIDTH < 180) {
+      #if defined(HAS_BUTTONS) && !defined(HAS_TOUCH)
+        #if (L_BTN >= 0)
+          const String exitHint = "L:EXIT ";
+        #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+          const String exitHint = "BK:EXIT ";
+        #else
+          const String exitHint = " EXIT ";
+        #endif
+        const String exitControl = remote_id_exit_selected ? ">EXIT "
+                                                            : exitHint;
+        display_obj.tft.print(exitControl + "RID " + String(recordCount) +
+                              " CH" + String(set_channel));
+      #else
+        display_obj.tft.print("RID " + String(recordCount) +
+                              " CH" + String(set_channel));
+      #endif
+    } else {
+      #if defined(HAS_BUTTONS) && !defined(HAS_TOUCH)
+        #if (L_BTN >= 0)
+          const String exitHint = "L:EXIT ";
+        #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+          const String exitHint = "BK:EXIT ";
+        #else
+          const String exitHint = " EXIT ";
+        #endif
+        const String exitControl = remote_id_exit_selected ? ">EXIT "
+                                                            : exitHint;
+        display_obj.tft.print(exitControl);
+      #endif
       display_obj.tft.print("RID devices: " + String(recordCount) +
                             " CH:" + String(set_channel));
+    }
     const RemoteIdListWindow listWindow =
         remoteIdListWindowForDisplay(SCREEN_WIDTH, SCREEN_HEIGHT, recordCount);
     for (size_t row = 0; row < listWindow.count; ++row) {
@@ -718,7 +756,8 @@ void WiFiScan::renderRemoteIdGlobal() {
       remoteIdFormatTransports(record->transportMask, transports,
                                sizeof(transports));
       const int16_t rowTop = listWindow.top + row * listWindow.rowHeight;
-      const bool selected = i == remote_id_display_selection;
+      const bool selected = !remote_id_exit_selected &&
+                            i == remote_id_display_selection;
       #ifdef HAS_TOUCH
         const uint16_t buttonBackground = selected ? 0x3186 : 0x18E3;
         display_obj.tft.fillRoundRect(2, rowTop, SCREEN_WIDTH - 4,
@@ -860,11 +899,23 @@ void WiFiScan::renderRemoteIdTitle(uint8_t scanMode) {
         scanMode == REMOTE_ID_SCAN_TARGET ? TFT_MAGENTA : TFT_CYAN,
         TFT_BLACK);
     const bool narrow = SCREEN_WIDTH < 180;
-    display_obj.tft.drawCentreString(
-        scanMode == REMOTE_ID_SCAN_TARGET
-            ? (narrow ? "RID Target" : "Remote ID Target")
-            : (narrow ? "RID Scan" : "Remote ID Scan"),
-        SCREEN_WIDTH / 2, 16, narrow ? 1 : 2);
+    String title = scanMode == REMOTE_ID_SCAN_TARGET
+        ? (narrow ? "RID Target" : "Remote ID Target")
+        : (narrow ? "RID Scan" : "Remote ID Scan");
+    uint8_t titleFont = narrow ? 1 : 2;
+    #if defined(HAS_BUTTONS) && !defined(HAS_TOUCH)
+      if (scanMode == REMOTE_ID_SCAN_TARGET) {
+        #if (L_BTN >= 0)
+          title = narrow ? "L:LIST RID Target"
+                         : "L:LIST Remote ID Target";
+        #else
+          title = narrow ? "C:LIST RID Target"
+                         : "C:LIST Remote ID Target";
+        #endif
+        titleFont = 1;
+      }
+    #endif
+    display_obj.tft.drawCentreString(title, SCREEN_WIDTH / 2, 16, titleFont);
   #endif
 }
 

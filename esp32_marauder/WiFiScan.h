@@ -424,6 +424,7 @@ class WiFiScan
       RemoteIdDisplayIdentity remote_id_display_identities[REMOTE_ID_CAPACITY];
       size_t remote_id_display_count = 0;
       size_t remote_id_display_selection = 0;
+      bool remote_id_exit_selected = false;
     #endif
     bool openRemoteIdDisplayedIndex(size_t displayedIndex);
     #ifdef HAS_SD
