@@ -1105,7 +1105,8 @@ void MenuFunctions::main(uint32_t currentTime)
                   if (wifi_scan_obj.activity_page < DUAL_BAND_CHANNELS / CHAN_PER_PAGE) {
                     wifi_scan_obj.activity_page++;
                   }
-                #endif                wifi_scan_obj.drawChannelLine();
+                #endif
+                wifi_scan_obj.drawChannelLine();
               }
             }
         #endif
@@ -1996,7 +1997,8 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
             size_t len = strlen(buffer);
             if (len) buffer[len - 1] = '\0';
           } else if (key >= 32 && key <= 126) {
-            size_t len = strlen(buffer);            if (len + 1 < bufLen) {
+            size_t len = strlen(buffer);
+            if (len + 1 < bufLen) {
               buffer[len] = (char)key;
               buffer[len + 1] = '\0';
             }
@@ -2887,7 +2889,8 @@ void MenuFunctions::buildGeofenceMenu() {
     this->addNodes(&geofenceMenu, label.c_str(), configured ? TFTGREEN : TFTLIGHTGREY, GPS_MENU, [this, i]() {
       this->buildGeofenceActionMenu(i);
     });
-  }  // A full display reinitialization clears keyboard/status font state and
+  }
+  // A full display reinitialization clears keyboard/status font state and
   // guarantees newly persisted labels are visible immediately.
   this->changeMenu(&geofenceMenu, false);
 }
@@ -3778,7 +3781,8 @@ void MenuFunctions::buildWiFiGeneralMenu()
   #endif
   this->addNodes(&wifiGeneralMenu, text_table1[28], TFTSILVER, CLEAR_ICO, [this]() {
     this->changeMenu(&clearSSIDsMenu, true);
-    wifi_scan_obj.RunClearSSIDs();  });
+    wifi_scan_obj.RunClearSSIDs();
+  });
   this->addNodes(&wifiGeneralMenu, text_table1[29], TFTDARKGREY, CLEAR_ICO, [this]() {
     this->changeMenu(&clearAPsMenu, true);
     wifi_scan_obj.RunClearAPs();
@@ -4669,6 +4673,7 @@ void MenuFunctions::buildBluetoothAttackMenu()
         });*/
 
         int menu_limit = airtags->size();
+
         // Create the menu nodes for all of the list items
         for (int i = 0; i < menu_limit; i++) {
           uint8_t node_color = rssiToMenuColor(airtags->get(i).rssi);
@@ -5560,7 +5565,8 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
 
       case MenuBuildKind::BLUETOOTH_SNIFFER:
         this->addNodes(menu, text09, TFTLIGHTGREY, 0, [this]() {
-          this->changeMenu(bluetoothSnifferMenu.parentMenu, true);        });
+          this->changeMenu(bluetoothSnifferMenu.parentMenu, true);
+        });
         this->addNodes(menu, text_table1[34], TFTGREEN, BLUETOOTH_SNIFF, [this]() {
           display_obj.clearScreen();
           this->drawStatusBar();
