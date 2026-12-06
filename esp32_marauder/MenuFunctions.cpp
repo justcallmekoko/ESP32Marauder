@@ -1105,7 +1105,8 @@ void MenuFunctions::main(uint32_t currentTime)
                   if (wifi_scan_obj.activity_page < DUAL_BAND_CHANNELS / CHAN_PER_PAGE) {
                     wifi_scan_obj.activity_page++;
                   }
-                #endif                wifi_scan_obj.drawChannelLine();
+                #endif
+                wifi_scan_obj.drawChannelLine();
               }
             }
         #endif
@@ -2375,7 +2376,8 @@ void MenuFunctions::RunSetup()
   saveSSIDsMenu.list = new LinkedList<MenuNode>();
   loadSSIDsMenu.list = new LinkedList<MenuNode>();
   saveAPsMenu.list = new LinkedList<MenuNode>();
-  loadAPsMenu.list = new LinkedList<MenuNode>();  saveATsMenu.list = new LinkedList<MenuNode>();
+  loadAPsMenu.list = new LinkedList<MenuNode>();
+  saveATsMenu.list = new LinkedList<MenuNode>();
   loadATsMenu.list = new LinkedList<MenuNode>();
 
   evilPortalMenu.list = new LinkedList<MenuNode>();
@@ -3760,7 +3762,8 @@ void MenuFunctions::buildWiFiGeneralMenu()
       this->changeMenu(htmlMenu.parentMenu, true);
     });
 
-    // Select APs on Mini    this->addNodes(&wifiGeneralMenu, "Select APs", TFTNAVY, KEYBOARD_ICO, [this](){
+    // Select APs on Mini
+    this->addNodes(&wifiGeneralMenu, "Select APs", TFTNAVY, KEYBOARD_ICO, [this](){
       wifiAPMenu.parentMenu = &wifiGeneralMenu;
       // Add the back button
       wifiAPMenu.list->clear();
@@ -5056,7 +5059,8 @@ void MenuFunctions::startAttackPlan() {
 }
 
 void MenuFunctions::buildLazyMenu(Menu* menu)
-{  if (!menu || menu->buildKind == MenuBuildKind::EAGER)
+{
+  if (!menu || menu->buildKind == MenuBuildKind::EAGER)
     return;
 
   this->releaseLazyMenu(menu);
@@ -5993,7 +5997,6 @@ void MenuFunctions::buildButtons(Menu *menu, int starting_index, const char* but
   this->menu_start_index = starting_index;
 
   uint8_t visible_buttons = min(BUTTON_SCREEN_LIMIT, menu->list->size() - starting_index);
-
   for (uint8_t i = 0; i < visible_buttons; i++) {
     MenuNode node = menu->list->get(starting_index + i);
     uint16_t color = (node.icon == SETTINGS && node.color == TFTLIGHTGREY) ? (node.selected ? TFT_GREEN : TFT_RED) : this->getColor(node.color);
