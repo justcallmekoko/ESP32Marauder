@@ -210,12 +210,78 @@ RemoteIdLayout remoteIdLayoutForDisplay(uint16_t width, uint16_t height) {
   return RemoteIdLayout::ListOnly;
 }
 
+RemoteIdListWindow remoteIdListWindowForDisplay(uint16_t width, uint16_t height,
+                                                 size_t recordCount) {
+  RemoteIdListWindow window;
+  constexpr int16_t contentTop = 34;
+  constexpr int16_t headerHeight = 14;
+  const RemoteIdLayout layout = remoteIdLayoutForDisplay(width, height);
+  const int16_t contentHeight = height > contentTop ? height - contentTop : 0;
+  const int16_t legendHeight =
+      layout == RemoteIdLayout::SplitListGrid ? 12 : 0;
+  const int16_t listHeight = layout == RemoteIdLayout::SplitListGrid
+                                 ? (contentHeight - legendHeight) / 2
+                                 : contentHeight;
+  window.top = contentTop + headerHeight;
+  window.rowHeight = layout == RemoteIdLayout::Compact ? 16 : 20;
+  const int16_t usableHeight = listHeight - headerHeight;
+  const size_t capacity = usableHeight > 0
+                              ? static_cast<size_t>(usableHeight / window.rowHeight)
+                              : 0;
+  window.count = recordCount < capacity ? recordCount : capacity;
+  window.first = recordCount - window.count;
+  return window;
+}
+
+int32_t remoteIdListHitTest(uint16_t width, uint16_t height,
+                            size_t recordCount, int16_t x, int16_t y) {
+  if (x < 2 || x >= static_cast<int16_t>(width) - 2) return -1;
+  const RemoteIdListWindow window =
+      remoteIdListWindowForDisplay(width, height, recordCount);
+  if (window.count == 0 || y < window.top) return -1;
+  const int16_t relativeY = y - window.top;
+  const size_t row = static_cast<size_t>(relativeY / window.rowHeight);
+  if (row >= window.count ||
+      relativeY % window.rowHeight >= window.rowHeight - 2)
+    return -1;
+  return static_cast<int32_t>(window.first + row);
+}
+
+size_t remoteIdListSelectionForDisplay(uint16_t width, uint16_t height,
+                                       size_t recordCount,
+                                       size_t preferredSelection) {
+  const RemoteIdListWindow window =
+      remoteIdListWindowForDisplay(width, height, recordCount);
+  if (window.count == 0) return 0;
+  if (preferredSelection < window.first) return window.first;
+  const size_t last = window.first + window.count - 1;
+  return preferredSelection > last ? last : preferredSelection;
+}
+
+size_t remoteIdMoveListSelection(uint16_t width, uint16_t height,
+                                 size_t recordCount, size_t currentSelection,
+                                 int8_t direction) {
+  const RemoteIdListWindow window =
+      remoteIdListWindowForDisplay(width, height, recordCount);
+  if (window.count == 0) return 0;
+  const size_t first = window.first;
+  const size_t last = first + window.count - 1;
+  currentSelection = remoteIdListSelectionForDisplay(
+      width, height, recordCount, currentSelection);
+  if (direction < 0) return currentSelection == first ? last
+                                                      : currentSelection - 1;
+  if (direction > 0) return currentSelection == last ? first
+                                                      : currentSelection + 1;
+  return currentSelection;
+}
+
 float remoteIdDistanceMeters(int32_t latAE7, int32_t lonAE7,
                              int32_t latBE7, int32_t lonBE7) {
   const double latA = latAE7 * 1e-7 * kDegToRad;
   const double latB = latBE7 * 1e-7 * kDegToRad;
   const double dLat = latB - latA;
-  const double dLon = (lonBE7 - lonAE7) * 1e-7 * kDegToRad;
+  const double dLon = (static_cast<double>(lonBE7) -
+                       static_cast<double>(lonAE7)) * 1e-7 * kDegToRad;
   const double sinLat = std::sin(dLat * 0.5);
   const double sinLon = std::sin(dLon * 0.5);
   const double a = sinLat * sinLat + std::cos(latA) * std::cos(latB) * sinLon * sinLon;
@@ -226,7 +292,8 @@ float remoteIdBearingDegrees(int32_t latAE7, int32_t lonAE7,
                              int32_t latBE7, int32_t lonBE7) {
   const double latA = latAE7 * 1e-7 * kDegToRad;
   const double latB = latBE7 * 1e-7 * kDegToRad;
-  const double dLon = (lonBE7 - lonAE7) * 1e-7 * kDegToRad;
+  const double dLon = (static_cast<double>(lonBE7) -
+                       static_cast<double>(lonAE7)) * 1e-7 * kDegToRad;
   const double y = std::sin(dLon) * std::cos(latB);
   const double x = std::cos(latA) * std::sin(latB) -
                    std::sin(latA) * std::cos(latB) * std::cos(dLon);
@@ -316,6 +383,21 @@ void remoteIdFormatDistanceKm(float distanceM, char* output,
     return;
   }
   std::snprintf(output, outputSize, "%.2fkm", distanceM / 1000.0f);
+}
+
+void remoteIdFormatDistance(float distanceM, char* output,
+                            size_t outputSize) {
+  if (output == nullptr || outputSize == 0) return;
+  if (!std::isfinite(distanceM) || distanceM < 0.0f) {
+    output[0] = '\0';
+    return;
+  }
+  if (distanceM < 1000.0f)
+    std::snprintf(output, outputSize, "%.0fm", distanceM);
+  else if (distanceM < 10000.0f)
+    std::snprintf(output, outputSize, "%.2fkm", distanceM / 1000.0f);
+  else
+    std::snprintf(output, outputSize, "%.1fkm", distanceM / 1000.0f);
 }
 
 void remoteIdFormatGridRadius(float radiusM, char* output,

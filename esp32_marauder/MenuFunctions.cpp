@@ -403,10 +403,48 @@ void MenuFunctions::main(uint32_t currentTime)
     const bool front_control_touch = false;
   #endif
 
+  #ifdef HAS_ILI9341
+    if (!pressed) {
+      remote_id_touch_release_pending = false;
+    } else if (remote_id_touch_release_pending) {
+      // Do not let the same held touch immediately close the target page.
+      x = -1;
+      y = -1;
+      return;
+    }
+
+    // Remote ID rows are live buttons. Resolve the displayed identity before
+    // the generic touch-to-exit path handles touches outside those rows.
+    if (pressed && !front_control_touch &&
+        wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL &&
+        wifi_scan_obj.openRemoteIdTargetAt(t_x, t_y)) {
+      remote_id_touch_release_pending = true;
+      x = -1;
+      y = -1;
+      return;
+    }
+  #endif
+
   #ifdef MARAUDER_M5STACK_CORE2_AWS
     // Translate the controls that normally mean "tap/center to exit" into a
-    // single Core2-wide stop action. This runs before feature-specific touch
-    // handling so every non-blocking scan and recon view gets the same exit.
+    // single Core2-wide stop action after Remote ID consumes center/Return for
+    // list navigation. Other non-blocking scan and recon views still exit.
+    if ((core2_center_pressed || core2_return_pressed) &&
+        wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL &&
+        wifi_scan_obj.openRemoteIdSelection()) {
+      remote_id_touch_release_pending = true;
+      x = -1;
+      y = -1;
+      return;
+    }
+    if ((core2_center_pressed || core2_return_pressed) &&
+        wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET &&
+        wifi_scan_obj.showRemoteIdList()) {
+      remote_id_touch_release_pending = true;
+      x = -1;
+      y = -1;
+      return;
+    }
     if ((core2_center_pressed || core2_return_pressed) &&
         wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
         wifi_scan_obj.currentScanMode != WIFI_CONNECTED &&
@@ -612,6 +650,24 @@ void MenuFunctions::main(uint32_t currentTime)
     #elif defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
       bool c_btn_press = this->isKeyPressed('(') || this->isKeyPressed(KEY_ENTER);
     #endif
+
+    // On button and keyboard builds, center opens the highlighted live row.
+    // Center on a target returns to the still-running live list. If there is
+    // no row to open, retain the legacy center-to-exit behavior below.
+    if (c_btn_press &&
+        wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL &&
+        wifi_scan_obj.openRemoteIdSelection()) {
+      x = -1;
+      y = -1;
+      return;
+    }
+    if (c_btn_press &&
+        wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET &&
+        wifi_scan_obj.showRemoteIdList()) {
+      x = -1;
+      y = -1;
+      return;
+    }
 
     #ifndef HAS_ILI9341
 
@@ -1008,6 +1064,9 @@ void MenuFunctions::main(uint32_t currentTime)
                     this->buttonNotSelected(0, this->menu_start_index);
                 }
               }
+              else if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) {
+                wifi_scan_obj.moveRemoteIdSelection(-1);
+              }
               else if ((wifi_scan_obj.currentScanMode == WIFI_PACKET_MONITOR) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_EAPOL) ||
                       (wifi_scan_obj.currentScanMode == WIFI_SCAN_CHAN_ANALYZER) ||
@@ -1046,8 +1105,7 @@ void MenuFunctions::main(uint32_t currentTime)
                   if (wifi_scan_obj.activity_page < DUAL_BAND_CHANNELS / CHAN_PER_PAGE) {
                     wifi_scan_obj.activity_page++;
                   }
-                #endif
-                wifi_scan_obj.drawChannelLine();
+                #endif                wifi_scan_obj.drawChannelLine();
               }
             }
         #endif
@@ -1103,6 +1161,9 @@ void MenuFunctions::main(uint32_t currentTime)
                 this->buttonNotSelected(current_menu->list->size() - 1);
             }
           }
+        }
+        else if (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) {
+          wifi_scan_obj.moveRemoteIdSelection(1);
         }
         else if ((wifi_scan_obj.currentScanMode == WIFI_PACKET_MONITOR) ||
                 (wifi_scan_obj.currentScanMode == WIFI_SCAN_EAPOL) ||
@@ -2314,8 +2375,7 @@ void MenuFunctions::RunSetup()
   saveSSIDsMenu.list = new LinkedList<MenuNode>();
   loadSSIDsMenu.list = new LinkedList<MenuNode>();
   saveAPsMenu.list = new LinkedList<MenuNode>();
-  loadAPsMenu.list = new LinkedList<MenuNode>();
-  saveATsMenu.list = new LinkedList<MenuNode>();
+  loadAPsMenu.list = new LinkedList<MenuNode>();  saveATsMenu.list = new LinkedList<MenuNode>();
   loadATsMenu.list = new LinkedList<MenuNode>();
 
   evilPortalMenu.list = new LinkedList<MenuNode>();
@@ -3700,8 +3760,7 @@ void MenuFunctions::buildWiFiGeneralMenu()
       this->changeMenu(htmlMenu.parentMenu, true);
     });
 
-    // Select APs on Mini
-    this->addNodes(&wifiGeneralMenu, "Select APs", TFTNAVY, KEYBOARD_ICO, [this](){
+    // Select APs on Mini    this->addNodes(&wifiGeneralMenu, "Select APs", TFTNAVY, KEYBOARD_ICO, [this](){
       wifiAPMenu.parentMenu = &wifiGeneralMenu;
       // Add the back button
       wifiAPMenu.list->clear();
@@ -4997,8 +5056,7 @@ void MenuFunctions::startAttackPlan() {
 }
 
 void MenuFunctions::buildLazyMenu(Menu* menu)
-{
-  if (!menu || menu->buildKind == MenuBuildKind::EAGER)
+{  if (!menu || menu->buildKind == MenuBuildKind::EAGER)
     return;
 
   this->releaseLazyMenu(menu);

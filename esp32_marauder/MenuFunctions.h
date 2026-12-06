@@ -203,6 +203,7 @@ class MenuFunctions
     MenuInputRepeat menu_touch_up_repeat;
     MenuInputRepeat menu_touch_down_repeat;
     int8_t menu_touch_button = -1;
+    bool remote_id_touch_release_pending = false;
 
     void buildWiFiFoxHuntMenu();
     void buildBluetoothFoxHuntMenu();

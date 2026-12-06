@@ -95,12 +95,82 @@ void test_distance_and_bearing() {
   TEST_ASSERT_FLOAT_WITHIN(0.1f, 0.0f, bearing);
 }
 
+void test_distance_and_bearing_cross_antimeridian() {
+  const int32_t lat = 100000000;
+  const float distance = remoteIdDistanceMeters(
+      lat, 1799000000, lat, -1799000000);
+  const float bearing = remoteIdBearingDegrees(
+      lat, 1799000000, lat, -1799000000);
+  TEST_ASSERT_FLOAT_WITHIN(100.0f, 21901.0f, distance);
+  TEST_ASSERT_FLOAT_WITHIN(1.0f, 90.0f, bearing);
+}
+
+void test_live_list_hit_test_tracks_latest_visible_records() {
+  const RemoteIdListWindow portrait =
+      remoteIdListWindowForDisplay(240, 320, 10);
+  TEST_ASSERT_EQUAL_UINT32(6, portrait.count);
+  TEST_ASSERT_EQUAL_UINT32(4, portrait.first);
+  TEST_ASSERT_EQUAL_INT32(4, remoteIdListHitTest(
+      240, 320, 10, 10, portrait.top + 2));
+  TEST_ASSERT_EQUAL_INT32(9, remoteIdListHitTest(
+      240, 320, 10, 10, portrait.top + 5 * portrait.rowHeight + 2));
+  TEST_ASSERT_EQUAL_INT32(-1, remoteIdListHitTest(
+      240, 320, 10, 10, portrait.top - 1));
+  TEST_ASSERT_EQUAL_INT32(-1, remoteIdListHitTest(
+      240, 320, 10, 0, portrait.top + 2));
+  TEST_ASSERT_EQUAL_INT32(-1, remoteIdListHitTest(
+      240, 320, 10, 10, portrait.top + portrait.rowHeight - 1));
+
+  const RemoteIdListWindow landscape =
+      remoteIdListWindowForDisplay(320, 240, 10);
+  TEST_ASSERT_EQUAL_UINT32(4, landscape.count);
+  TEST_ASSERT_EQUAL_UINT32(6, landscape.first);
+  TEST_ASSERT_EQUAL_INT32(6, remoteIdListHitTest(
+      320, 240, 10, 10, landscape.top + 2));
+  TEST_ASSERT_EQUAL_INT32(9, remoteIdListHitTest(
+      320, 240, 10, 10, landscape.top + 3 * landscape.rowHeight + 2));
+}
+
+void test_live_list_windows_cover_small_official_displays() {
+  const RemoteIdListWindow miniV3 =
+      remoteIdListWindowForDisplay(128, 128, 10);
+  TEST_ASSERT_EQUAL_UINT32(5, miniV3.count);
+  TEST_ASSERT_EQUAL_UINT32(5, miniV3.first);
+  const RemoteIdListWindow poom =
+      remoteIdListWindowForDisplay(128, 64, 10);
+  TEST_ASSERT_EQUAL_UINT32(1, poom.count);
+  TEST_ASSERT_EQUAL_UINT32(9, poom.first);
+}
+
+void test_list_selection_clamps_and_wraps_visible_rows() {
+  TEST_ASSERT_EQUAL_UINT32(5, remoteIdListSelectionForDisplay(
+      128, 128, 10, 0));
+  TEST_ASSERT_EQUAL_UINT32(9, remoteIdListSelectionForDisplay(
+      128, 128, 10, 99));
+  TEST_ASSERT_EQUAL_UINT32(9, remoteIdMoveListSelection(
+      128, 128, 10, 5, -1));
+  TEST_ASSERT_EQUAL_UINT32(5, remoteIdMoveListSelection(
+      128, 128, 10, 9, 1));
+  TEST_ASSERT_EQUAL_UINT32(9, remoteIdMoveListSelection(
+      128, 64, 10, 9, 1));
+}
+
 void test_distance_formatter_uses_kilometers() {
   char text[16] = {};
   remoteIdFormatDistanceKm(1234.0f, text, sizeof(text));
   TEST_ASSERT_EQUAL_STRING("1.23km", text);
   remoteIdFormatDistanceKm(42.0f, text, sizeof(text));
   TEST_ASSERT_EQUAL_STRING("0.04km", text);
+}
+
+void test_navigation_distance_formatter_uses_readable_units() {
+  char text[16] = {};
+  remoteIdFormatDistance(42.0f, text, sizeof(text));
+  TEST_ASSERT_EQUAL_STRING("42m", text);
+  remoteIdFormatDistance(1234.0f, text, sizeof(text));
+  TEST_ASSERT_EQUAL_STRING("1.23km", text);
+  remoteIdFormatDistance(12345.0f, text, sizeof(text));
+  TEST_ASSERT_EQUAL_STRING("12.3km", text);
 }
 
 void test_grid_radius_formatter_switches_to_kilometers() {
@@ -279,7 +349,12 @@ int main(int, char**) {
   RUN_TEST(test_projection_clamps_off_grid_points_to_edge);
   RUN_TEST(test_scale_includes_aircraft_and_operator);
   RUN_TEST(test_distance_and_bearing);
+  RUN_TEST(test_distance_and_bearing_cross_antimeridian);
+  RUN_TEST(test_live_list_hit_test_tracks_latest_visible_records);
+  RUN_TEST(test_live_list_windows_cover_small_official_displays);
+  RUN_TEST(test_list_selection_clamps_and_wraps_visible_rows);
   RUN_TEST(test_distance_formatter_uses_kilometers);
+  RUN_TEST(test_navigation_distance_formatter_uses_readable_units);
   RUN_TEST(test_grid_radius_formatter_switches_to_kilometers);
   RUN_TEST(test_stale_detection_handles_millis_wrap);
   RUN_TEST(test_callback_after_clock_sample_keeps_record);

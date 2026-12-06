@@ -101,6 +101,13 @@ struct RemoteIdGridPoint {
   bool offGrid = false;
 };
 
+struct RemoteIdListWindow {
+  int16_t top = 0;
+  int16_t rowHeight = 0;
+  size_t first = 0;
+  size_t count = 0;
+};
+
 enum class RemoteIdLayout : uint8_t {
   Compact,
   ListOnly,
@@ -135,6 +142,16 @@ class RemoteIdStore {
 };
 
 RemoteIdLayout remoteIdLayoutForDisplay(uint16_t width, uint16_t height);
+RemoteIdListWindow remoteIdListWindowForDisplay(uint16_t width, uint16_t height,
+                                                 size_t recordCount);
+int32_t remoteIdListHitTest(uint16_t width, uint16_t height,
+                            size_t recordCount, int16_t x, int16_t y);
+size_t remoteIdListSelectionForDisplay(uint16_t width, uint16_t height,
+                                       size_t recordCount,
+                                       size_t preferredSelection);
+size_t remoteIdMoveListSelection(uint16_t width, uint16_t height,
+                                 size_t recordCount, size_t currentSelection,
+                                 int8_t direction);
 float remoteIdDistanceMeters(int32_t latAE7, int32_t lonAE7,
                              int32_t latBE7, int32_t lonBE7);
 float remoteIdBearingDegrees(int32_t latAE7, int32_t lonAE7,
@@ -150,6 +167,8 @@ bool remoteIdShouldReplaceBasicId(uint8_t currentType, bool hasCurrent,
                                   uint8_t candidateType);
 void remoteIdFormatDistanceKm(float distanceM, char* output,
                               size_t outputSize);
+void remoteIdFormatDistance(float distanceM, char* output,
+                            size_t outputSize);
 void remoteIdFormatGridRadius(float radiusM, char* output,
                               size_t outputSize);
 void remoteIdFormatTransports(uint8_t transportMask, char* output,

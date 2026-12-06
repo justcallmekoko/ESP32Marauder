@@ -415,6 +415,17 @@ class WiFiScan
     uint32_t remote_id_last_render_ms = 0;
     uint8_t remote_id_schedule_step = 0;
     uint8_t remote_id_beacon_channel_index = 0;
+    #ifdef HAS_SCREEN
+      struct RemoteIdDisplayIdentity {
+        char uasId[21] = {};
+        uint8_t mac[6] = {};
+        bool hasUasId = false;
+      };
+      RemoteIdDisplayIdentity remote_id_display_identities[REMOTE_ID_CAPACITY];
+      size_t remote_id_display_count = 0;
+      size_t remote_id_display_selection = 0;
+    #endif
+    bool openRemoteIdDisplayedIndex(size_t displayedIndex);
     #ifdef HAS_SD
       struct RemoteIdGpxTrack {
         char uasId[21] = {};
@@ -437,6 +448,7 @@ class WiFiScan
     void setupRemoteIdBle();
     void renderRemoteIdGlobal();
     void renderRemoteIdTarget();
+    void renderRemoteIdTitle(uint8_t scanMode);
     void logRemoteIdRecord(const RemoteIdRecord& record);
     void mergeRemoteIdRecord(RemoteIdRecord& destination,
                              const RemoteIdRecord& source);
@@ -948,6 +960,10 @@ class WiFiScan
     size_t remoteIdCount() const;
     String remoteIdLabel(size_t index) const;
     bool selectRemoteIdTarget(size_t index);
+    bool openRemoteIdTargetAt(int16_t x, int16_t y);
+    bool moveRemoteIdSelection(int8_t direction);
+    bool openRemoteIdSelection();
+    bool showRemoteIdList();
     void clearRemoteIds();
 
     size_t retainedAccessPointCount() const;

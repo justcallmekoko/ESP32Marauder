@@ -247,11 +247,7 @@ void WiFiScan::RunRemoteIdScan(uint8_t scan_mode, uint16_t color) {
                              SCREEN_HEIGHT - STATUS_BAR_WIDTH, TFT_BLACK);
     display_obj.tft.setTextWrap(false);
     display_obj.tft.setTextSize(1);
-    display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    display_obj.tft.drawCentreString(scan_mode == REMOTE_ID_SCAN_TARGET
-                                        ? "Remote ID Target"
-                                        : "Remote ID Scan",
-                                    TFT_WIDTH / 2, 16, 2);
+    renderRemoteIdTitle(scan_mode);
     #ifdef HAS_ILI9341
       display_obj.touchToExit();
     #endif
@@ -358,6 +354,103 @@ bool WiFiScan::selectRemoteIdTarget(size_t index) {
   return true;
 }
 
+bool WiFiScan::openRemoteIdDisplayedIndex(size_t displayedIndex) {
+  #ifdef HAS_SCREEN
+  if (displayedIndex >= remote_id_display_count) return false;
+  // The store can prune or recycle entries while a scan is running. Resolve
+  // the identity drawn in the last frame rather than trusting its old index.
+  const RemoteIdDisplayIdentity& displayed =
+      remote_id_display_identities[displayedIndex];
+  portENTER_CRITICAL(&remote_id_mux);
+  const RemoteIdRecord* current = displayed.hasUasId
+      ? remote_id_store.findByUasId(displayed.uasId)
+      : remote_id_store.findByMac(displayed.mac);
+  if (current == nullptr && displayed.hasUasId)
+    current = remote_id_store.findByMac(displayed.mac);
+  if (current == nullptr) {
+    portEXIT_CRITICAL(&remote_id_mux);
+    return false;
+  }
+  memcpy(remote_id_target_mac, current->mac, sizeof(remote_id_target_mac));
+  remote_id_target_has_uas = current->hasUasId;
+  memset(remote_id_target_uas, 0, sizeof(remote_id_target_uas));
+  if (current->hasUasId)
+    strncpy(remote_id_target_uas, current->uasId,
+            sizeof(remote_id_target_uas) - 1);
+  remote_id_target_selected = true;
+  portEXIT_CRITICAL(&remote_id_mux);
+  currentScanMode = REMOTE_ID_SCAN_TARGET;
+  remote_id_last_render_ms = 0;
+  renderRemoteIdTitle(REMOTE_ID_SCAN_TARGET);
+  renderRemoteIdTarget();
+  return true;
+  #else
+  (void)displayedIndex;
+  return false;
+  #endif
+}
+
+bool WiFiScan::openRemoteIdTargetAt(int16_t x, int16_t y) {
+  #if !defined(HAS_ILI9341) || !defined(HAS_SCREEN)
+    (void)x;
+    (void)y;
+    return false;
+  #else
+    const int32_t displayedIndex = remoteIdListHitTest(
+        SCREEN_WIDTH, SCREEN_HEIGHT, remote_id_display_count, x, y);
+    if (displayedIndex < 0) return false;
+    remote_id_display_selection = static_cast<size_t>(displayedIndex);
+    return openRemoteIdDisplayedIndex(remote_id_display_selection);
+  #endif
+}
+
+bool WiFiScan::moveRemoteIdSelection(int8_t direction) {
+  #ifdef HAS_SCREEN
+    if (currentScanMode != REMOTE_ID_SCAN_ALL ||
+        remote_id_display_count == 0)
+      return false;
+    remote_id_display_selection = remoteIdMoveListSelection(
+        SCREEN_WIDTH, SCREEN_HEIGHT, remote_id_display_count,
+        remote_id_display_selection, direction);
+    remote_id_last_render_ms = 0;
+    renderRemoteIdGlobal();
+    return true;
+  #else
+    (void)direction;
+    return false;
+  #endif
+}
+
+bool WiFiScan::openRemoteIdSelection() {
+  #ifdef HAS_SCREEN
+    if (currentScanMode != REMOTE_ID_SCAN_ALL ||
+        remote_id_display_count == 0)
+      return false;
+    return openRemoteIdDisplayedIndex(remote_id_display_selection);
+  #else
+    return false;
+  #endif
+}
+
+bool WiFiScan::showRemoteIdList() {
+  #ifdef HAS_SCREEN
+    if (currentScanMode != REMOTE_ID_SCAN_TARGET) return false;
+    portENTER_CRITICAL(&remote_id_mux);
+    remote_id_target_selected = false;
+    remote_id_target_has_uas = false;
+    memset(remote_id_target_uas, 0, sizeof(remote_id_target_uas));
+    memset(remote_id_target_mac, 0, sizeof(remote_id_target_mac));
+    portEXIT_CRITICAL(&remote_id_mux);
+    currentScanMode = REMOTE_ID_SCAN_ALL;
+    remote_id_last_render_ms = 0;
+    renderRemoteIdTitle(REMOTE_ID_SCAN_ALL);
+    renderRemoteIdGlobal();
+    return true;
+  #else
+    return false;
+  #endif
+}
+
 void WiFiScan::clearRemoteIds() {
   portENTER_CRITICAL(&remote_id_mux);
   remote_id_store.clear();
@@ -365,6 +458,10 @@ void WiFiScan::clearRemoteIds() {
   remote_id_target_has_uas = false;
   memset(remote_id_target_uas, 0, sizeof(remote_id_target_uas));
   memset(remote_id_target_mac, 0, sizeof(remote_id_target_mac));
+  #ifdef HAS_SCREEN
+    remote_id_display_count = 0;
+    remote_id_display_selection = 0;
+  #endif
   portEXIT_CRITICAL(&remote_id_mux);
 }
 
@@ -564,6 +661,37 @@ void WiFiScan::renderRemoteIdGlobal() {
   #ifdef HAS_SCREEN
     const size_t recordCount =
         snapshotRemoteIds(remote_id_snapshots, REMOTE_ID_CAPACITY);
+    #ifdef HAS_SCREEN
+      RemoteIdDisplayIdentity priorSelection;
+      const bool hadPriorSelection =
+          remote_id_display_count != 0 &&
+          remote_id_display_selection < remote_id_display_count;
+      if (hadPriorSelection)
+        priorSelection =
+            remote_id_display_identities[remote_id_display_selection];
+      remote_id_display_count = recordCount;
+      bool restoredSelection = false;
+      for (size_t i = 0; i < recordCount; ++i) {
+        RemoteIdDisplayIdentity& identity = remote_id_display_identities[i];
+        identity = RemoteIdDisplayIdentity{};
+        identity.hasUasId = remote_id_snapshots[i].hasUasId;
+        memcpy(identity.mac, remote_id_snapshots[i].mac, sizeof(identity.mac));
+        if (identity.hasUasId)
+          strncpy(identity.uasId, remote_id_snapshots[i].uasId,
+                  sizeof(identity.uasId) - 1);
+        if (hadPriorSelection && !restoredSelection &&
+            ((priorSelection.hasUasId && identity.hasUasId &&
+              strcmp(priorSelection.uasId, identity.uasId) == 0) ||
+             memcmp(priorSelection.mac, identity.mac,
+                    sizeof(identity.mac)) == 0)) {
+          remote_id_display_selection = i;
+          restoredSelection = true;
+        }
+      }
+      remote_id_display_selection = remoteIdListSelectionForDisplay(
+          SCREEN_WIDTH, SCREEN_HEIGHT, recordCount,
+          remote_id_display_selection);
+    #endif
     const RemoteIdLayout layout = remoteIdLayoutForDisplay(SCREEN_WIDTH, SCREEN_HEIGHT);
     const int16_t top = 34;
     const int16_t contentHeight = SCREEN_HEIGHT - top;
@@ -575,31 +703,66 @@ void WiFiScan::renderRemoteIdGlobal() {
     display_obj.tft.setTextSize(1);
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
     display_obj.tft.setCursor(2, top + 2);
-    display_obj.tft.print("RID devices: " + String(recordCount) +
-                          " CH:" + String(set_channel));
-    const size_t rows = layout == RemoteIdLayout::Compact ? 5 :
-                        static_cast<size_t>((listHeight - 14) / 10);
-    const size_t first = recordCount > rows
-                             ? recordCount - rows
-                             : 0;
-    int16_t y = top + 13;
-    for (size_t i = first; i < recordCount; ++i) {
+    if (SCREEN_WIDTH < 180)
+      display_obj.tft.print("RID " + String(recordCount) +
+                            " CH" + String(set_channel));
+    else
+      display_obj.tft.print("RID devices: " + String(recordCount) +
+                            " CH:" + String(set_channel));
+    const RemoteIdListWindow listWindow =
+        remoteIdListWindowForDisplay(SCREEN_WIDTH, SCREEN_HEIGHT, recordCount);
+    for (size_t row = 0; row < listWindow.count; ++row) {
+      const size_t i = listWindow.first + row;
       const RemoteIdRecord* record = &remote_id_snapshots[i];
       char transports[16];
       remoteIdFormatTransports(record->transportMask, transports,
                                sizeof(transports));
-      display_obj.tft.setCursor(2, y);
-      display_obj.tft.setTextColor(rssiToColor(record->rssi), TFT_BLACK);
+      const int16_t rowTop = listWindow.top + row * listWindow.rowHeight;
+      const bool selected = i == remote_id_display_selection;
+      #ifdef HAS_TOUCH
+        const uint16_t buttonBackground = selected ? 0x3186 : 0x18E3;
+        display_obj.tft.fillRoundRect(2, rowTop, SCREEN_WIDTH - 4,
+                                      listWindow.rowHeight - 2, 3,
+                                      buttonBackground);
+        display_obj.tft.drawRoundRect(2, rowTop, SCREEN_WIDTH - 4,
+                                      listWindow.rowHeight - 2, 3,
+                                      selected ? TFT_WHITE
+                                               : rssiToColor(record->rssi));
+        display_obj.tft.setTextColor(rssiToColor(record->rssi),
+                                     buttonBackground);
+      #else
+        const uint16_t buttonBackground = selected ? 0x2104 : TFT_BLACK;
+        display_obj.tft.fillRect(2, rowTop, SCREEN_WIDTH - 4,
+                                 listWindow.rowHeight - 2,
+                                 buttonBackground);
+        if (selected)
+          display_obj.tft.drawRect(2, rowTop, SCREEN_WIDTH - 4,
+                                   listWindow.rowHeight - 2, TFT_WHITE);
+        display_obj.tft.setTextColor(rssiToColor(record->rssi),
+                                     buttonBackground);
+      #endif
+      display_obj.tft.setCursor(5, rowTop +
+          (listWindow.rowHeight - 8) / 2);
       String id = screenIdentifier(
           record->hasUasId ? String(record->uasId) : macToString(record->mac));
-      display_obj.tft.print(String(i) + ":" + String(record->rssi) +
-                            " [" + String(transports) + "] " + id);
-      y += 10;
+      String rowLabel = SCREEN_WIDTH < 180
+          ? String(i) + ":" + String(record->rssi) + " " + id
+          : String(i) + ":" + String(record->rssi) +
+                " [" + String(transports) + "] " + id;
+      const size_t maxChars = SCREEN_WIDTH / 6;
+      if (rowLabel.length() > maxChars)
+        rowLabel.remove(maxChars);
+      display_obj.tft.print(rowLabel);
     }
-    if (first > 0) {
+    if (listWindow.first > 0) {
       display_obj.tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-      display_obj.tft.setCursor(SCREEN_WIDTH - 58, top + 2);
-      display_obj.tft.print("+" + String(first) + " older");
+      if (SCREEN_WIDTH < 180) {
+        display_obj.tft.setCursor(SCREEN_WIDTH - 22, top + 2);
+        display_obj.tft.print("+" + String(listWindow.first));
+      } else {
+        display_obj.tft.setCursor(SCREEN_WIDTH - 58, top + 2);
+        display_obj.tft.print("+" + String(listWindow.first) + " older");
+      }
     }
 
     if (layout == RemoteIdLayout::SplitListGrid) {
@@ -689,6 +852,22 @@ void WiFiScan::renderRemoteIdGlobal() {
   #endif
 }
 
+void WiFiScan::renderRemoteIdTitle(uint8_t scanMode) {
+  #ifdef HAS_SCREEN
+    display_obj.tft.fillRect(0, 16, SCREEN_WIDTH, 18, TFT_BLACK);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextColor(
+        scanMode == REMOTE_ID_SCAN_TARGET ? TFT_MAGENTA : TFT_CYAN,
+        TFT_BLACK);
+    const bool narrow = SCREEN_WIDTH < 180;
+    display_obj.tft.drawCentreString(
+        scanMode == REMOTE_ID_SCAN_TARGET
+            ? (narrow ? "RID Target" : "Remote ID Target")
+            : (narrow ? "RID Scan" : "Remote ID Scan"),
+        SCREEN_WIDTH / 2, 16, narrow ? 1 : 2);
+  #endif
+}
+
 void WiFiScan::renderRemoteIdTarget() {
   RemoteIdRecord snapshot;
   if (!snapshotRemoteIdTarget(snapshot)) return;
@@ -699,61 +878,100 @@ void WiFiScan::renderRemoteIdTarget() {
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
     int16_t y = 36;
     auto line = [&](const String& value, uint16_t color = TFT_WHITE) {
+      if (y + 8 > SCREEN_HEIGHT) return;
       display_obj.tft.setCursor(2, y);
       display_obj.tft.setTextColor(color, TFT_BLACK);
       display_obj.tft.print(value);
-      y += 11;
+      y += SCREEN_HEIGHT <= 80 ? 9 : 11;
     };
     line(record->hasUasId ? "ID " + screenIdentifier(String(record->uasId))
                           : "MAC " + screenIdentifier(macToString(record->mac)), TFT_CYAN);
-    if (record->hasOperatorId)
+
+    #ifdef HAS_GPS
+      const int32_t observerLatE7 = gps_obj.getLatInt() * 10;
+      const int32_t observerLonE7 = gps_obj.getLonInt() * 10;
+      const bool observerReady = gps_obj.getFixStatus() &&
+          remoteIdCoordinatesValid(observerLatE7, observerLonE7);
+    #else
+      const int32_t observerLatE7 = 0;
+      const int32_t observerLonE7 = 0;
+      const bool observerReady = false;
+    #endif
+    auto navigationLine = [&](const char* label, bool hasDestination,
+                              int32_t latitudeE7, int32_t longitudeE7,
+                              uint16_t color) {
+      const bool narrow = SCREEN_WIDTH < 180;
+      String value = narrow ? String(label[0]) + " AZ-- D--"
+                            : String(label) + " AZ -- DIST --";
+      if (observerReady && hasDestination &&
+          remoteIdCoordinatesValid(latitudeE7, longitudeE7)) {
+        const float distance = remoteIdDistanceMeters(
+            observerLatE7, observerLonE7, latitudeE7, longitudeE7);
+        char formattedDistance[16];
+        remoteIdFormatDistance(distance, formattedDistance,
+                               sizeof(formattedDistance));
+        value = narrow ? String(label[0]) + " AZ" : String(label) + " AZ ";
+        if (distance >= 1.0f) {
+          const uint16_t azimuth = static_cast<uint16_t>(
+              remoteIdBearingDegrees(observerLatE7, observerLonE7,
+                                     latitudeE7, longitudeE7) + 0.5f) % 360;
+          value += String(azimuth) + "deg";
+        } else {
+          value += "--";
+        }
+        value += narrow ? " D" : " DIST ";
+        value += String(formattedDistance);
+      }
+      line(value, color);
+    };
+    // Keep the requested navigation fields above optional telemetry so they
+    // remain visible on the 128x64 and 128x128 officially supported displays.
+    navigationLine("AIR", record->hasLocation, record->latitudeE7,
+                   record->longitudeE7, TFT_CYAN);
+    navigationLine("OP", record->hasOperatorLocation,
+                   record->operatorLatitudeE7,
+                   record->operatorLongitudeE7, TFT_MAGENTA);
+
+    if (SCREEN_HEIGHT > 64)
+      line("RSSI " + String(record->rssi) + " AGE " +
+           String((millis() - record->lastSeenMs) / 1000) + "s");
+    if (SCREEN_HEIGHT > 80 && record->hasOperatorId)
       line("OP " + screenIdentifier(String(record->operatorId)), TFT_MAGENTA);
-    if (record->hasDescription) line("DESC " + String(record->description));
-    char transports[16];
-    remoteIdFormatTransports(record->transportMask, transports,
-                             sizeof(transports));
-    line("TRANSPORT: " + String(transports), TFT_CYAN);
-    line("RSSI " + String(record->rssi) + "  AGE " +
-         String((millis() - record->lastSeenMs) / 1000) + "s");
-    if (record->isLost)
-      line("STATUS LOST  RATE " + String(record->packetRateHz, 1) + "/s", TFT_RED);
-    else if (record->lastReacquiredMs != 0 &&
-             millis() - record->lastReacquiredMs < 10000)
-      line("STATUS REACQUIRED  " + String(record->packetRateHz, 1) + "/s", TFT_YELLOW);
-    else
-      line("PKT " + String(record->packetCount) + " " +
-           String(record->packetRateHz, 1) + "/s CH " +
-           String(record->lastWifiChannel), TFT_GREEN);
-    if (record->hasLocation) {
+    if (SCREEN_HEIGHT > 128) {
+      char transports[16];
+      remoteIdFormatTransports(record->transportMask, transports,
+                               sizeof(transports));
+      line("TRANSPORT " + String(transports), TFT_CYAN);
+      if (record->isLost)
+        line("LOST " + String(record->packetRateHz, 1) + "/s", TFT_RED);
+      else
+        line("PKT " + String(record->packetCount) + " " +
+             String(record->packetRateHz, 1) + "/s CH " +
+             String(record->lastWifiChannel), TFT_GREEN);
+    }
+    if (SCREEN_HEIGHT > 160 && record->hasDescription)
+      line("DESC " + String(record->description));
+    if (SCREEN_HEIGHT > 200 && record->hasLocation) {
       line("LAT " + String(record->latitudeE7 / 1e7, 7));
       line("LON " + String(record->longitudeE7 / 1e7, 7));
       String altitude = record->altitudeGeoValid
           ? String(record->altitudeGeoM, 1) + "m" : "N/A";
       String height = record->heightValid
           ? String(record->heightM, 1) + "m" : "N/A";
-      line("ALT " + altitude + "  H " + height);
+      line("ALT " + altitude + " H " + height);
       String speed = record->horizontalSpeedValid
           ? String(record->horizontalSpeedMps, 1) + "m/s" : "N/A";
       String heading = record->directionValid
           ? String(record->directionDeg) : "N/A";
-      line("SPD " + speed + "  HDG " + heading);
+      line("SPD " + speed + " HDG " + heading);
     }
-    if (record->hasAuthentication)
+    if (SCREEN_HEIGHT > 240 && record->hasAuthentication)
       line("AUTH " + String(record->authenticationType) + " PAGE " +
            String(record->authenticationPage) + "/" +
            String(record->authenticationLastPage), TFT_YELLOW);
-    if (record->hasOperatorLocation) {
+    if (SCREEN_HEIGHT > 240 && record->hasOperatorLocation) {
       line("OPLAT " + String(record->operatorLatitudeE7 / 1e7, 7), TFT_MAGENTA);
       line("OPLON " + String(record->operatorLongitudeE7 / 1e7, 7), TFT_MAGENTA);
     }
-    #ifdef HAS_GPS
-      if (gps_obj.getFixStatus() && record->hasLocation) {
-        const float distance = remoteIdDistanceMeters(gps_obj.getLatInt() * 10,
-            gps_obj.getLonInt() * 10, record->latitudeE7, record->longitudeE7);
-        const float bearing = remoteIdBearingDegrees(gps_obj.getLatInt() * 10,
-            gps_obj.getLonInt() * 10, record->latitudeE7, record->longitudeE7);
-        line("RANGE " + String(distance, 0) + "m  BRG " + String(bearing, 0), TFT_GREEN);
-      }
-    #endif
   #endif
 }
