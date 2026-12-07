@@ -43,7 +43,7 @@
   //#define MARAUDER_PANCAKE
   //#define MARAUDER_MINI_V3
   //#define MARAUDER_M5_NANO_C6
-  #define MARAUDER_XIAO_S3
+  //#define MARAUDER_XIAO_S3
   //#define DUAL_MINI_C5
   //#define MARAUDER_POOM
   // Waveshare ESP32-C5-Touch-LCD-3.5 board. Same silicon/panel class as the
@@ -61,6 +61,14 @@
   // unit receives the same hardware contract, including the generated sketch.
   #if defined(ARDUINO_XIAO_ESP32C5) && !defined(XIAO_ESP32_C5)
     #define XIAO_ESP32_C5
+  #endif
+
+  // The official Arduino board package supplies this identifier for the XIAO
+  // ESP32-S3. Auto-select the standalone XIAO S3 profile so an Arduino IDE
+  // build works without editing the board list above. CI passes
+  // -DMARAUDER_XIAO_S3 explicitly instead.
+  #if defined(ARDUINO_XIAO_ESP32S3) && !defined(MARAUDER_XIAO_S3)
+    #define MARAUDER_XIAO_S3
   #endif
 
   // Reuse the existing headless XIAO ESP32-S3 hardware profile.

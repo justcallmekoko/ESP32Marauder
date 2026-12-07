@@ -207,6 +207,15 @@
       "esptoolChip": "esp32c5"
     },
     {
+      "id": "seeed-xiao-esp32-s3",
+      "displayName": "Seeed XIAO ESP32-S3",
+      "aliases": ["XIAO ESP32-S3", "XIAO S3"],
+      "buildFlag": "MARAUDER_XIAO_S3",
+      "assetSuffix": "xiao_esp32s3",
+      "chipFamily": "ESP32-S3",
+      "esptoolChip": "esp32s3"
+    },
+    {
       "id": "lilygo-t-dongle-c5",
       "displayName": "LilyGo T-Dongle C5",
       "aliases": ["T-Dongle C5", "T Dongle C5"],
