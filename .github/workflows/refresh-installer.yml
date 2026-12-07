@@ -1,0 +1,29 @@
+name: Notify firmware installer
+
+on:
+  release:
+    types: [edited]
+  # Publishing a stable release starts the bundle build. Refresh after it attaches the assets.
+  workflow_run:
+    workflows: ["Build Installer Manifests"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    if: >-
+      github.repository == 'justcallmekoko/ESP32Marauder' &&
+      (
+          github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'release' && !github.event.release.draft) ||
+          (github.event.workflow_run.event == 'release' && github.event.workflow_run.conclusion == 'success')
+        )
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Request validated catalog refresh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REFRESH_TOKEN }}
+        run: gh workflow run release-poll.yml --repo justcallmekoko/MarauderInstaller --ref main
