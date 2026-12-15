@@ -586,8 +586,9 @@ extern "C" {
               uint8_t* payLoad = advertisedDevice->getPayload();
               size_t len = advertisedDevice->getPayloadLength();
             #else
-              const std::vector<unsigned char>& payLoad = advertisedDevice->getPayload();
-              size_t len = payLoad.size();
+              const std::vector<unsigned char>& payloadVec = advertisedDevice->getPayload();
+              const uint8_t* payLoad = payloadVec.data();
+              size_t len = payloadVec.size();
             #endif
 
             bool match = false;
@@ -847,46 +848,6 @@ extern "C" {
 
             String name = advertisedDevice->getName().c_str();
 
-            // Check for old penguin name
-            bool penguin = false;
-
-            if (name.length() > 0) {
-              // Old firmware: "Penguin-XXXXXXXXXX"
-              if (name.startsWith("Penguin-") && name.length() == 18) {
-                bool allDigits = true;
-                for (int i = 8; i < name.length(); i++) {
-                  char c = name.charAt(i);
-                  if (c < '0' || c > '9') {
-                    allDigits = false;
-                    break;
-                  }
-                }
-                if (allDigits) {
-                  penguin = true;
-                }
-              }
-
-              // Legacy name: "FS Ext Battery"
-              if (name == "FS Ext Battery") {
-                penguin = true;
-              }
-
-              // New firmware: "NNNNNNNNNN" (10 digits)
-              if (name.length() == 10) {
-                bool allDigits = true;
-                for (int i = 0; i < name.length(); i++) {
-                  char c = name.charAt(i);
-                  if (c < '0' || c > '9') {
-                    allDigits = false;
-                    break;
-                  }
-                }
-                if (allDigits) {
-                  penguin = true;
-                }
-              }
-            }
-
             // Try to extract serial number from the XUNTONG manufacturer data
             String serial = "";
 
@@ -928,7 +889,8 @@ extern "C" {
             }
 
             // Final decision on marking as Flock Penguin battery
-            if ((hasXuntongMfg && (penguin || name.length() == 0)) || (wifi_scan_obj.checkFlockOUI(mac_char))) {
+            if (wifi_scan_obj.isFlockCamera(payLoad, len, name, nullptr) ||
+                wifi_scan_obj.checkFlockOUI(mac_char)) {
               String mac = advertisedDevice->getAddress().toString().c_str();
               mac.toUpperCase();
               int rssi = advertisedDevice->getRSSI();
@@ -1859,80 +1821,87 @@ bool WiFiScan::shouldRenderIBeaconEvent(uint32_t current_time) {
   return true;
 }
 
-bool WiFiScan::isFlockCamera(const uint8_t* payload, size_t len, const String& name, String* serial_out) {
-  if (payload == nullptr || len < 4) {
-    return false;
+static uint8_t flockServiceMask(uint16_t id) {
+  switch (id) {
+    case 0x180A: return 0x01;
+    case 0x3100: return 0x02;
+    case 0x3200: return 0x04;
+    case 0x3300: return 0x08;
+    case 0x3400: return 0x10;
+    case 0x3500: return 0x20;
+    case 0x1809: return 0x40;
+    case 0x1819: return 0x80;
+    default:
+      return 0;
   }
+}
 
+bool WiFiScan::isFlockCamera(const uint8_t* payload, size_t len, const String& name, String* serial_out) {
+  bool matched = false;
   bool hasXuntongMfg = false;
   size_t mfgIndex = 0;
+  uint8_t service_mask = 0;
+  String advertised_name = name;
+  static const uint8_t bluetooth_base[12] = {
+    0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00,
+    0x00, 0x80, 0x00, 0x10, 0x00, 0x00
+  };
 
-  // Find XUNTONG manufacturer data (0xFF, 0xC8, 0x09)
-  for (size_t i = 1; i + 2 < len; i++) {
-    if (payload[i] == 0xFF &&
-        payload[i + 1] == 0xC8 &&
-        payload[i + 2] == 0x09) {
-      hasXuntongMfg = true;
-      mfgIndex = i;
-      break;
-    }
-  }
+  if (payload != nullptr) {
+    for (size_t offset = 0; offset < len;) {
+      const size_t field_len = payload[offset];
+      if (field_len == 0 || field_len > len - offset - 1) break;
+      const uint8_t type = payload[offset + 1];
+      const uint8_t* data = payload + offset + 2;
+      const size_t data_len = field_len - 1;
 
-  if (!hasXuntongMfg) {
-    return false;
-  }
-
-  // --- Penguin name detection ---
-  bool penguin = false;
-
-  if (name.length() > 0) {
-
-    // "Penguin-XXXXXXXXXX"
-    if (name.startsWith("Penguin-") && name.length() == 18) {
-      bool allDigits = true;
-      for (int i = 8; i < name.length(); i++) {
-        char c = name.charAt(i);
-        if (c < '0' || c > '9') {
-          allDigits = false;
-          break;
+      if ((type == 0x08 || type == 0x09) && advertised_name.isEmpty() && data_len != 0) {
+        for (size_t i = 0; i < data_len && i < 31; i++)
+          advertised_name += (char)data[i];
+      } else if (type == 0xFF && data_len >= 2) {
+        const uint16_t company = (uint16_t)data[0] | ((uint16_t)data[1] << 8);
+        if (company == 0x09C8) {
+          hasXuntongMfg = true;
+          mfgIndex = offset + 1;
+          matched = true;
+        } else if (company == 0x034D) {
+          matched = true;
+        }
+      } else if (type == 0x02 || type == 0x03) {
+        for (size_t i = 0; i + 1 < data_len; i += 2) {
+          const uint16_t id = (uint16_t)data[i] | ((uint16_t)data[i + 1] << 8);
+          service_mask |= flockServiceMask(id);
+        }
+      } else if (type == 0x06 || type == 0x07) {
+        for (size_t i = 0; i + 15 < data_len; i += 16) {
+          if (memcmp(data + i, bluetooth_base, sizeof(bluetooth_base)) == 0 &&
+              data[i + 14] == 0 && data[i + 15] == 0) {
+            const uint16_t id = (uint16_t)data[i + 12] | ((uint16_t)data[i + 13] << 8);
+            service_mask |= flockServiceMask(id);
+          }
         }
       }
-      if (allDigits) penguin = true;
-    }
-
-    // "FS Ext Battery"
-    if (name == "FS Ext Battery") {
-      penguin = true;
-    }
-
-    // "NNNNNNNNNN"
-    if (name.length() == 10) {
-      bool allDigits = true;
-      for (int i = 0; i < name.length(); i++) {
-        char c = name.charAt(i);
-        if (c < '0' || c > '9') {
-          allDigits = false;
-          break;
-        }
-      }
-      if (allDigits) penguin = true;
+      offset += field_len + 1;
     }
   }
 
-  bool isFlock = (penguin || name.length() == 0);
-
-  if (!isFlock) {
-    return false;
-  }
+  advertised_name.toLowerCase();
+  if (advertised_name.indexOf("fs ext battery") >= 0 ||
+      advertised_name.indexOf("penguin") >= 0 ||
+      advertised_name.indexOf("pigvision") >= 0 ||
+      advertised_name.indexOf("flock") >= 0 ||
+      advertised_name.indexOf("bodyworn remote") >= 0)
+    matched = true;
+  if ((service_mask & 0xFE) != 0) matched = true;
 
   // --- Serial extraction ---
   if (serial_out != nullptr) {
     *serial_out = "";
 
-    if (mfgIndex > 0) {
+    if (hasXuntongMfg && mfgIndex > 0) {
       uint8_t adLen = payload[mfgIndex - 1];
       size_t adStart = mfgIndex - 1;
-      size_t adEnd = adStart + adLen;
+      size_t adEnd = adStart + adLen + 1;
 
       if (adEnd > len) {
         adEnd = len;
@@ -1969,7 +1938,7 @@ bool WiFiScan::isFlockCamera(const uint8_t* payload, size_t len, const String& n
     }
   }
 
-  return true;
+  return matched;
 }
 
 void WiFiScan::RunSetup() {
@@ -6293,7 +6262,6 @@ void WiFiScan::setBaseMacAddress(uint8_t macAddr[6]) {
         #endif
         this->setWiFiMode(WIFI_MODE_AP, beaconSnifferCallback);
         this->changeChannel(1);
-        broadcastSetSSID(millis(), "Flock", 1);
 
         // WiFi has completed scan.
         // Start a BLE scan
@@ -6479,11 +6447,6 @@ void WiFiScan::executeWarDrive() {
             return;
           }
           this->changeChannel(1);
-          uint8_t ap_mac[6];
-          esp_read_mac(ap_mac, ESP_MAC_WIFI_SOFTAP);
-          for (int i = 0; i < 3; i++)
-            broadcastCustomBeacon(millis(), {"Flock", 1, {ap_mac[0], ap_mac[1], ap_mac[2], ap_mac[3], ap_mac[4], ap_mac[5]}, false}, true);
-          //broadcastSetSSID(millis(), "Flock", 1, true);
         }
 
         // Only run BLE after the entire weighted WiFi channel list has completed.
@@ -8990,6 +8953,35 @@ bool WiFiScan::checkFlockOUI(const uint8_t mac[6]) {
   return false;
 }
 
+bool WiFiScan::checkFlockWiFiOUI(const uint8_t mac[6]) {
+  for (size_t i = 0; i < FLOCK_WIFI_OUI_COUNT; i++) {
+    if (memcmp(mac, oui_list[i], 3) == 0) return true;
+  }
+  return false;
+}
+
+bool WiFiScan::isFlockProbeRequest(const uint8_t* frame, size_t len, const uint8_t mac[6]) {
+  if (frame == nullptr || len < 26 || frame[0] != 0x40 ||
+      (frame[1] & 0x0F) != 0 || !checkFlockWiFiOUI(mac))
+    return false;
+
+  static const uint8_t vendor_signature[] = {0x50, 0x6F, 0x9A, 0x16, 0x03, 0x01, 0x03};
+  bool wildcard_ssid = false;
+  bool vendor_match = false;
+  for (size_t offset = 24; offset + 2 <= len;) {
+    const uint8_t id = frame[offset];
+    const uint8_t field_len = frame[offset + 1];
+    offset += 2;
+    if (field_len > len - offset) break;
+    if (id == 0 && field_len == 0) wildcard_ssid = true;
+    if (id == 0xDD && field_len >= sizeof(vendor_signature) &&
+        memcmp(frame + offset, vendor_signature, sizeof(vendor_signature)) == 0)
+      vendor_match = true;
+    offset += field_len;
+  }
+  return wildcard_ssid && vendor_match;
+}
+
 String WiFiScan::checkEmptyProbe(String essid) {
   if (essid == "")
     return "<hidden>";
@@ -9218,29 +9210,10 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
     buffer_obj.append(snifferPacket, len);
   }
   else if (wifi_scan_obj.currentScanMode == BT_SCAN_FLOCK) {
-    if (type == WIFI_PKT_MGMT) {
-      bool do_write = false;
-
+    if (type == WIFI_PKT_MGMT && len > 4) {
       len -= 4;
-      if (snifferPacket->payload[0] == 0x40) {
-        String probe_req_essid;
-
-        for (int i = 0; i < snifferPacket->payload[25]; i++)
-          probe_req_essid.concat((char)snifferPacket->payload[26 + i]);
-
-        // Check name in probe req
-        for (int i = 0; i < sizeof(flock_ssid)/sizeof(wifi_scan_obj.flock_ssid[0]); i++) {
-          if (strcasestr(probe_req_essid.c_str(), wifi_scan_obj.flock_ssid[i]))
-            do_write = true;
-        }
-
-        probe_req_essid = wifi_scan_obj.checkEmptyProbe(probe_req_essid);
-
-        // Check OUIs
-        if ((wifi_scan_obj.checkFlockOUI(src_addr)) && (!do_write))
-          do_write = true;
-
-        if (do_write) {
+      if (wifi_scan_obj.isFlockProbeRequest(snifferPacket->payload, len, src_addr)) {
+          String probe_req_essid = wifi_scan_obj.checkEmptyProbe("");
           #ifdef HAS_SCREEN
             display_string.concat(MAGENTA_KEY);
             display_string.concat((String)snifferPacket->rx_ctrl.rssi);
@@ -9267,75 +9240,14 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
 
           buffer_obj.append(snifferPacket, len);
           return;
-        }
-      }
-
-      else if (snifferPacket->payload[0] == 0x80) {
-        if (snifferPacket->payload[37] > 0) {
-          for (int i = 0; i < snifferPacket->payload[37]; i++)
-            essid.concat((char)snifferPacket->payload[i + 38]);
-
-          //Serial.println(essid);
-
-          for (int i = 0; i < sizeof(flock_ssid)/sizeof(wifi_scan_obj.flock_ssid[0]); i++) {
-            if (strcasestr(essid.c_str(), wifi_scan_obj.flock_ssid[i])) {
-
-              #ifdef HAS_SCREEN
-                display_string.concat(GREEN_KEY);
-                display_string.concat((String)snifferPacket->rx_ctrl.rssi);
-                display_string.concat(" ");
-                display_string.concat(screenMac(addr));
-                display_string.concat(" -> ");
-                display_string.concat(screenName(essid));
-
-                int temp_len = display_string.length();
-
-                for (int i = 0; i < 40; i++)
-                {
-                  display_string.concat(" ");
-                }
-
-                if (!display_obj.printing) {
-                  display_obj.loading = true;
-                  display_obj.queueLine(display_string);
-                  display_obj.loading = false;
-                }
-              #endif
-
-              Serial.println(display_string);
-
-              buffer_obj.append(snifferPacket, len);
-              break;
-            }
-          }
-        }
       }
     }
   }
   else if (wifi_scan_obj.currentScanMode == WIFI_SCAN_WAR_DRIVE) {
-    if (type == WIFI_PKT_MGMT) {
-      bool do_write = false;
+    if (type == WIFI_PKT_MGMT && len > 4) {
       len -= 4;
-      if (snifferPacket->payload[0] == 0x40) {
-        String probe_req_essid;
-
-        for (int i = 0; i < snifferPacket->payload[25]; i++)
-          probe_req_essid.concat((char)snifferPacket->payload[26 + i]);
-
-        // Check Probe Request Names
-        for (int i = 0; i < sizeof(flock_ssid)/sizeof(wifi_scan_obj.flock_ssid[0]); i++) {
-          if (strcasestr(probe_req_essid.c_str(), wifi_scan_obj.flock_ssid[i])) {
-            do_write = true;
-            break;
-          }
-        }
-
-        // Check OUIs
-        if ((wifi_scan_obj.checkFlockOUI(src_addr)) && (!do_write)) {
-          do_write = true;
-        }
-
-        if ((do_write) && (!wifi_scan_obj.seen_mac(src_addr))) {
+      if (wifi_scan_obj.isFlockProbeRequest(snifferPacket->payload, len, src_addr)) {
+        if (!wifi_scan_obj.seen_mac(src_addr)) {
           wifi_scan_obj.save_mac(src_addr);
           #ifdef HAS_GPS
             wifi_scan_obj.flock_devices++;
@@ -12933,10 +12845,6 @@ void WiFiScan::main(uint32_t currentTime)
       #endif
       if (currentScanMode == BT_SCAN_FLOCK) {
         this->channelHop();
-        uint8_t ap_mac[6];
-        esp_read_mac(ap_mac, ESP_MAC_WIFI_STA);
-        broadcastCustomBeacon(currentTime, {"Flock", this->set_channel, {ap_mac[0], ap_mac[1], ap_mac[2], ap_mac[3], ap_mac[4], ap_mac[5]}, false}, true);
-        //broadcastSetSSID(currentTime, "Flock", 1, true);
       }
     }
 
