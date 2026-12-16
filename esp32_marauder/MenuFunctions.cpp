@@ -2221,7 +2221,10 @@ void MenuFunctions::buildBluetoothFoxHuntMenu() {
 // picked from the retained BLE list (populated by the BLE sniff scans).
 void MenuFunctions::buildBlerpMenu() {
   #ifdef HAS_BT
-  blerpMenu.list->clear();
+  if (blerpMenu.list == nullptr)
+    blerpMenu.list = new LinkedList<MenuNode>();
+  else
+    blerpMenu.list->clear();
   blerpMenu.parentMenu = &bluetoothAttackMenu;
   this->addNodes(&blerpMenu, text09, TFTLIGHTGREY, 0, [this]() { this->changeMenu(blerpMenu.parentMenu, true); });
   this->addNodes(&blerpMenu, "Sweep All Devices", TFTORANGE, ATTACKS, [this]() {
@@ -2362,6 +2365,7 @@ void MenuFunctions::RunSetup()
   #endif
 
   foxHuntMenu.list = new LinkedList<MenuNode>();
+  blerpMenu.list = new LinkedList<MenuNode>();
   reconMenu.buildKind = MenuBuildKind::RECON;
 
   // Work menu names
