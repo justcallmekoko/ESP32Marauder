@@ -27,6 +27,7 @@ enum class BlerpState : uint8_t {
   SCANNING,
   CONNECTING,
   OBSERVING,
+  CLEANING,
   GAP,
   DONE
 };
@@ -65,6 +66,7 @@ class BlerpChecker {
 
  private:
   void streamLine(const String& text);
+  void beginCleanup(bool retry);
   void cleanupClient();
   void resetProbeFlags();
   bool readSecurityState(ble_gap_conn_desc* desc);
@@ -90,6 +92,9 @@ class BlerpChecker {
   uint8_t target_index = 0;
 
   NimBLEClient* client = nullptr;
+  bool connect_pending = false;
+  bool cleanup_retry = false;
+  bool cleanup_command_sent = false;
 
   volatile bool scan_done = false;
   volatile bool conn_ok = false;

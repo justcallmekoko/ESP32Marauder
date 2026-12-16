@@ -73,6 +73,10 @@ static String blerpNativeMacToString(const uint8_t* native) {
 
 void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   Stop();
+  if (client != nullptr) {
+    Serial.println(F("BLERP: previous BLE client is still closing"));
+    return;
+  }
 
   scan_mode = scan_mode_in;
   title_color = color;
@@ -228,16 +232,19 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         client->setClientCallbacks(&client_callbacks, false);
         // Async connect, skip service discovery and MTU exchange: we only
         // care about the link-layer/SMP behaviour.
-        if (!client->connect(target.address, false, true, false)) {
-          cleanupClient();
+        if (client->connect(target.address, false, true, false))
+          connect_pending = true;
+        else if (per_device_retry())
+          beginCleanup(true);
+        else {
           marauder::BlerpProbeFacts facts;
-          facts.connected = false;
           concludeProbe(facts);
         }
         break;
       }
 
       if (conn_ok) {
+        connect_pending = false;
         int rc = ble_gap_security_initiate(client->getConnHandle());
         Serial.print(F("BLERP: security request sent rc="));
         Serial.println(rc);
@@ -247,11 +254,9 @@ void BlerpChecker::Loop(uint32_t currentTime) {
       } else if (conn_failed) {
         Serial.print(F("BLERP: connect failed rc="));
         Serial.println(conn_fail_reason);
-        cleanupClient();
+        connect_pending = false;
         if (per_device_retry()) {
-          // Selected device may use a random address; retry once.
-          retryAsRandom();
-          state_start_ms = currentTime;
+          beginCleanup(true);
           break;
         }
         marauder::BlerpProbeFacts facts;
@@ -259,11 +264,8 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         concludeProbe(facts);
       } else if (currentTime - state_start_ms > BLERP_CONNECT_TIMEOUT_MS) {
         Serial.println(F("BLERP: connect timeout"));
-        client->disconnect();
-        cleanupClient();
         if (per_device_retry()) {
-          retryAsRandom();
-          state_start_ms = currentTime;
+          beginCleanup(true);
           break;
         }
         marauder::BlerpProbeFacts facts;
@@ -300,6 +302,51 @@ void BlerpChecker::Loop(uint32_t currentTime) {
       break;
     }
 
+    case BlerpState::CLEANING: {
+      // A pending async connection has no connection handle. disconnect()
+      // cannot cancel it, and deleting its client leaves NimBLE with a
+      // callback pointing at freed memory. Wait for the cancellation event.
+      if (client != nullptr) {
+        if (connect_pending && !conn_ok && !conn_failed && !disconnected) {
+          if (!cleanup_command_sent) {
+            if (!client->cancelConnect())
+              Serial.println(F("BLERP: connect cancellation request failed"));
+            cleanup_command_sent = true;
+          }
+        } else {
+          // A connection can complete while cancellation is being sent.
+          // In that case the next command must terminate the new link.
+          if (connect_pending && conn_ok && client->isConnected())
+            cleanup_command_sent = false;
+          connect_pending = false;
+          if (client->isConnected() && !disconnected) {
+            if (!cleanup_command_sent) {
+              if (!client->disconnect())
+                Serial.println(F("BLERP: disconnect request failed"));
+              cleanup_command_sent = true;
+            }
+          } else if (!client->isConnected()) {
+            cleanupClient();
+          }
+        }
+      }
+
+      if (client == nullptr) {
+        if (cleanup_retry) {
+          retryAsRandom();
+          state = BlerpState::CONNECTING;
+        } else {
+          state = BlerpState::GAP;
+        }
+        state_start_ms = currentTime;
+      } else if (currentTime - state_start_ms > BLERP_CONNECT_TIMEOUT_MS + 2000) {
+        Serial.println(F("BLERP: client cleanup timed out; stopping sweep"));
+        streamLine(MAGENTA_KEY "BLE cleanup stalled; sweep stopped");
+        state = BlerpState::DONE;
+      }
+      break;
+    }
+
     case BlerpState::GAP: {
       if (currentTime - state_start_ms >= BLERP_TARGET_GAP_MS)
         advanceTarget(currentTime);
@@ -314,10 +361,23 @@ void BlerpChecker::Loop(uint32_t currentTime) {
 }
 
 void BlerpChecker::Stop() {
-  if (state == BlerpState::IDLE)
+  if (state == BlerpState::IDLE && client == nullptr)
     return;
 
-  cleanupClient();
+  if (client != nullptr) {
+    if (state != BlerpState::CLEANING)
+      beginCleanup(false);
+    const uint32_t wait_start = millis();
+    while (client != nullptr && millis() - wait_start < BLERP_CONNECT_TIMEOUT_MS + 2000) {
+      Loop(millis());
+      delay(10);
+    }
+    if (client != nullptr) {
+      Serial.println(F("BLERP: client still active after stop"));
+      state = BlerpState::DONE;
+      return;
+    }
+  }
   NimBLEScan* p_scan = NimBLEDevice::getScan();
   if (p_scan != nullptr && p_scan->isScanning())
     p_scan->stop();
@@ -372,9 +432,18 @@ bool BlerpChecker::readSecurityState(ble_gap_conn_desc* desc) {
 
 void BlerpChecker::cleanupClient() {
   if (client != nullptr) {
-    NimBLEDevice::deleteClient(client);
-    client = nullptr;
+    if (NimBLEDevice::deleteClient(client))
+      client = nullptr;
+    else
+      Serial.println(F("BLERP: client deletion failed"));
   }
+}
+
+void BlerpChecker::beginCleanup(bool retry) {
+  cleanup_retry = retry;
+  cleanup_command_sent = false;
+  state = BlerpState::CLEANING;
+  state_start_ms = millis();
 }
 
 void BlerpChecker::resetProbeFlags() {
@@ -443,12 +512,7 @@ void BlerpChecker::concludeProbe(const marauder::BlerpProbeFacts& facts) {
     streamLine(verdict_line);
   #endif
 
-  if (facts.connected && !disconnected)
-    client->disconnect();
-  cleanupClient();
-
-  state = BlerpState::GAP;
-  state_start_ms = millis();
+  beginCleanup(false);
 }
 
 void BlerpChecker::advanceTarget(uint32_t currentTime) {
