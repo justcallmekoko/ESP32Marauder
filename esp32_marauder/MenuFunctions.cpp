@@ -4478,6 +4478,11 @@ void MenuFunctions::buildBluetoothAttackMenu()
     this->drawStatusBar();
     wifi_scan_obj.StartScan(BT_ATTACK_SPAM_ALL, TFT_MAGENTA);
   });
+  this->addNodes(&bluetoothAttackMenu, "BLERP Check", TFTORANGE, ATTACKS, [this]() {
+    display_obj.clearScreen();
+    this->drawStatusBar();
+    wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);
+  });
 
 #endif
 

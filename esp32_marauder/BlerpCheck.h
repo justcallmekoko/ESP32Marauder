@@ -1,0 +1,95 @@
+#ifndef BLERP_CHECK_H
+#define BLERP_CHECK_H
+
+#include "configs.h"
+
+#ifdef HAS_BT
+
+#include <NimBLEDevice.h>
+#include "BlerpVerdict.h"
+
+// BLERP (BLE Re-pairing) PoC: connect to bonded-looking peripherals as a
+// total stranger, send an SMP security request, and observe whether the
+// target re-pairs / encrypts with us without user interaction.
+// Reference: "BLERP! How Bluetooth Leaks Users' Data Through Re-Pairing"
+// (NDSS 2026, Sacchetti & Antonioli).
+
+#define BLERP_MAX_TARGETS 8
+#define BLERP_SCAN_SECONDS 8
+#define BLERP_SCAN_GUARD_MS 15000
+#define BLERP_CONNECT_TIMEOUT_MS 8000
+#define BLERP_OBSERVE_TIMEOUT_MS 7000
+#define BLERP_POLL_INTERVAL_MS 250
+#define BLERP_TARGET_GAP_MS 800
+
+enum class BlerpState : uint8_t {
+  IDLE,
+  SCANNING,
+  CONNECTING,
+  OBSERVING,
+  GAP,
+  DONE
+};
+
+struct BlerpTarget {
+  NimBLEAddress address;
+  String name;
+};
+
+class BlerpChecker {
+ public:
+  BlerpChecker() = default;
+
+  void StartScan(uint8_t scan_mode, uint16_t color);
+  void Loop(uint32_t currentTime);
+  void Stop();
+  bool IsActive() const { return state != BlerpState::IDLE; }
+
+  // Entry points invoked from the NimBLE host task.
+  void handleScanResult(const NimBLEAdvertisedDevice* device);
+  void handleScanEnd();
+  void handleConnect();
+  void handleConnectFail(int reason);
+  void handleDisconnect(int reason);
+  void handleAuthComplete();
+
+ private:
+  void showStatus(const String& text, uint16_t color);
+  void showCounters();
+  void cleanupClient();
+  void resetProbeFlags();
+  bool readSecurityState(ble_gap_conn_desc* desc);
+  void concludeProbe(const marauder::BlerpProbeFacts& facts);
+  void advanceTarget(uint32_t currentTime);
+  void printSummary();
+
+  BlerpState state = BlerpState::IDLE;
+  uint8_t scan_mode = 0;
+  uint16_t title_color = 0;
+  uint32_t state_start_ms = 0;
+  uint32_t last_poll_ms = 0;
+
+  BlerpTarget targets[BLERP_MAX_TARGETS];
+  volatile uint8_t target_count = 0;
+  uint8_t target_index = 0;
+
+  NimBLEClient* client = nullptr;
+
+  volatile bool scan_done = false;
+  volatile bool conn_ok = false;
+  volatile bool conn_failed = false;
+  volatile int conn_fail_reason = 0;
+  volatile bool disconnected = false;
+  volatile int disconnect_reason = 0;
+  volatile bool auth_complete = false;
+
+  uint8_t red_count = 0;
+  uint8_t amber_count = 0;
+  uint8_t green_count = 0;
+  uint8_t skip_count = 0;
+};
+
+extern BlerpChecker blerp_obj;
+
+#endif  // HAS_BT
+#endif  // BLERP_CHECK_H

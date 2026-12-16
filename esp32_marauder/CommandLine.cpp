@@ -368,6 +368,7 @@ void CommandLine::runCommand(String input) {
       Serial.println(HELP_BT_SPAM_CMD);
       Serial.println(HELP_BT_FINDMY_CMD);
       Serial.println(HELP_BT_SPOOFAT_CMD);
+      Serial.println(HELP_BT_BLERP_CMD);
       Serial.println(HELP_BT_SKIM_CMD);
     #endif
     Serial.println(HELP_BRIGHTNESS_CMD);
@@ -1475,6 +1476,13 @@ void CommandLine::runCommand(String input) {
         else {
           this->startScanFromCLI(BT_SCAN_ALL, TFT_GREEN, "Bluetooth scan");
         }
+      #else
+        Serial.println(F("Bluetooth not supported"));
+      #endif
+    }
+    else if (cmd_args.get(0) == BT_BLERP_CMD) {
+      #ifdef HAS_BT
+        this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP check");
       #else
         Serial.println(F("Bluetooth not supported"));
       #endif
