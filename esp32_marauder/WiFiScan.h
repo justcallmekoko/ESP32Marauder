@@ -11,6 +11,7 @@
 #include "WigleFormat.h"
 #include "BeaconFrame.h"
 #include "BlerpVerdict.h"
+#include "FastPairVerdict.h"
 
 #include <ArduinoJson.h>
 #include <algorithm>
@@ -185,6 +186,7 @@
 #define REMOTE_ID_SCAN_TARGET 88
 #define WIFI_SCAN_CSI_MOTION 89
 #define BT_ATTACK_BLERP_CHECK 90
+#define BT_ATTACK_FP_AUDIT 91
 
 #define WIFI_ATTACK_FUNNY_BEACON 99 
 
@@ -383,6 +385,9 @@ struct BleDevice {
   uint32_t last_seen_ms = 0;
   bool     is_ibeacon = false;
   marauder::BlerpRiskLevel blerp_level = marauder::BlerpRiskLevel::UNTESTED;
+  bool     is_fastpair = false;
+  uint32_t fp_model_id = 0;
+  marauder::FastPairRiskLevel fp_level = marauder::FastPairRiskLevel::UNTESTED;
   marauder::IBeaconPayload ibeacon;
 };
 

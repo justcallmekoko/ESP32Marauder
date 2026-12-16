@@ -136,6 +136,7 @@ const char PROGMEM BT_FINDMY_CMD[] = "findmy";
 const char PROGMEM BT_SNIFF_CMD[] = "sniffbt";
 const char PROGMEM BT_SPOOFAT_CMD[] = "spoofat";
 const char PROGMEM BT_BLERP_CMD[] = "blerp";
+const char PROGMEM BT_FPAUDIT_CMD[] = "fpaudit";
 //const char PROGMEM BT_WARDRIVE_CMD[] = "btwardrive";
 const char PROGMEM BT_SKIM_CMD[] = "sniffskim";
 
@@ -225,6 +226,7 @@ const char PROGMEM HELP_BT_FINDMY_CMD[] = "findmy -t <index>";
 const char PROGMEM HELP_BT_SPAM_CMD[] = "blespam -t <sourapple/applejuice/google/samsung/windows/flipper/all>";
 const char PROGMEM HELP_BT_SPOOFAT_CMD[] = "spoofat -t <index>";
 const char PROGMEM HELP_BT_BLERP_CMD[] = "blerp [-t <index>|-s] (BLE re-pairing security check)";
+const char PROGMEM HELP_BT_FPAUDIT_CMD[] = "fpaudit [-t <index>|-s] (Fast Pair WhisperPair audit)";
 //const char PROGMEM HELP_BT_SOUR_APPLE_CMD[] = "sourapple";
 //const char PROGMEM HELP_BT_SWIFTPAIR_SPAM_CMD[] = "swiftpair";
 //const char PROGMEM HELP_BT_SAMSUNG_SPAM_CMD[] = "samsungblespam";

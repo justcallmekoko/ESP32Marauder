@@ -1,6 +1,7 @@
 #include "CommandLine.h"
 #include "SdStreamProtocol.h"
 #include "BlerpCheck.h"
+#include "FastPairCheck.h"
 #include "mbedtls/base64.h"
 
 // GCOVR_EXCL_START -- serial protocol output depends on Arduino Serial.
@@ -370,6 +371,7 @@ void CommandLine::runCommand(String input) {
       Serial.println(HELP_BT_FINDMY_CMD);
       Serial.println(HELP_BT_SPOOFAT_CMD);
       Serial.println(HELP_BT_BLERP_CMD);
+      Serial.println(HELP_BT_FPAUDIT_CMD);
       Serial.println(HELP_BT_SKIM_CMD);
     #endif
     Serial.println(HELP_BRIGHTNESS_CMD);
@@ -1503,6 +1505,34 @@ void CommandLine::runCommand(String input) {
         }
         else {
           this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP check");
+        }
+      #else
+        Serial.println(F("Bluetooth not supported"));
+      #endif
+    }
+    else if (cmd_args.get(0) == BT_FPAUDIT_CMD) {
+      #ifdef HAS_BT
+        int fp_sw = this->argSearch(&cmd_args, "-t");
+        if (this->argSearch(&cmd_args, "-s") != -1) {
+          fastpair_obj.SetSweepSaved(true);
+          this->startScanFromCLI(BT_ATTACK_FP_AUDIT, TFT_CYAN, "Fast Pair saved sweep");
+        }
+        else if (fp_sw != -1) {
+          int fp_index = cmd_args.get(fp_sw + 1).toInt();
+          if ((fp_index >= 0) && (fp_index < ble_devices->size())) {
+            const BleDevice& target = ble_devices->get(fp_index);
+            fastpair_obj.SetSingleTarget(target.mac,
+                                         target.name.length() ? target.name : macToString(target.mac));
+            this->startScanFromCLI(BT_ATTACK_FP_AUDIT, TFT_CYAN, "Fast Pair audit");
+          }
+          else {
+            Serial.println(F("Invalid device index"));
+            return;
+          }
+        }
+        else {
+          fastpair_obj.SetSweepSaved(true);
+          this->startScanFromCLI(BT_ATTACK_FP_AUDIT, TFT_CYAN, "Fast Pair saved sweep");
         }
       #else
         Serial.println(F("Bluetooth not supported"));

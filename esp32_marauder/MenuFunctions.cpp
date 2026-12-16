@@ -2,6 +2,7 @@
 #include "MenuMarquee.h"
 #include "CommandLine.h"
 #include "BlerpCheck.h"
+#include "FastPairCheck.h"
 #include "OwnedListLifecycle.h"
 #include "CensorText.h"
 #include "lang_var.h"
@@ -380,6 +381,7 @@ void MenuFunctions::main(uint32_t currentTime)
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP_TARGETED) &&
       (wifi_scan_obj.currentScanMode != BT_ATTACK_BLERP_CHECK) &&
+      (wifi_scan_obj.currentScanMode != BT_ATTACK_FP_AUDIT) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_MIMIC) &&
 	  (wifi_scan_obj.currentScanMode != WIFI_ATTACK_FUNNY_BEACON) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_RICK_ROLL))
@@ -572,6 +574,7 @@ void MenuFunctions::main(uint32_t currentTime)
           (wifi_scan_obj.currentScanMode == BT_SCAN_SIMPLE_TWO) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_SOUR_APPLE) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_BLERP_CHECK) ||
+          (wifi_scan_obj.currentScanMode == BT_ATTACK_FP_AUDIT) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_APPLE_JUICE) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_SWIFTPAIR_SPAM) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_SPAM_ALL) ||
@@ -688,6 +691,7 @@ void MenuFunctions::main(uint32_t currentTime)
             (wifi_scan_obj.currentScanMode == BT_SCAN_SIMPLE_TWO) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_SOUR_APPLE) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_BLERP_CHECK) ||
+            (wifi_scan_obj.currentScanMode == BT_ATTACK_FP_AUDIT) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_APPLE_JUICE) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_SWIFTPAIR_SPAM) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_SPAM_ALL) ||
@@ -2256,6 +2260,51 @@ void MenuFunctions::buildBlerpMenu() {
     });
   }
   this->changeMenu(&blerpMenu, true);
+  #endif
+}
+
+// Fast Pair Audit: sweep every retained BLE device (or a single picked
+// device) looking for WhisperPair-style unsigned Key-Based Pairing
+// acceptance. Device list comes from the retained BLE list populated by
+// the BT sniff scans; devices passively seen advertising the Fast Pair
+// service are tagged [FP].
+void MenuFunctions::buildFastPairMenu() {
+  #ifdef HAS_BT
+  if (fpAuditMenu.list == nullptr)
+    fpAuditMenu.list = new LinkedList<MenuNode>();
+  else
+    fpAuditMenu.list->clear();
+  fpAuditMenu.parentMenu = &bluetoothSnifferMenu;
+  this->addNodes(&fpAuditMenu, text09, TFTLIGHTGREY, 0, [this]() { this->changeMenu(fpAuditMenu.parentMenu, true); });
+  this->addNodes(&fpAuditMenu, "Sweep All Devices", TFTCYAN, ATTACKS, [this]() {
+    fastpair_obj.SetSweepSaved(true);
+    display_obj.clearScreen();
+    this->drawStatusBar();
+    wifi_scan_obj.StartScan(BT_ATTACK_FP_AUDIT, TFT_CYAN);
+  });
+  this->addNodes(&fpAuditMenu, "Refresh", TFTYELLOW, 255, [this]() { buildFastPairMenu(); });
+
+  if (ble_devices == nullptr || ble_devices->size() == 0) {
+    this->addNodes(&fpAuditMenu, "No devices. Sniff BT first.", TFTDARKGREY, 255, [this]() { buildFastPairMenu(); });
+  }
+
+  for (int i = 0; i < ble_devices->size(); i++) {
+    const BleDevice& device = ble_devices->get(i);
+    String label = String(device.rssi) + " " +
+                   screenIdentifier(device.name.length() ? device.name : macToString(device.mac));
+    if (device.is_fastpair)
+      label += " [FP]";
+    this->addNodes(&fpAuditMenu, label.c_str(),
+                   device.is_fastpair ? TFTCYAN : rssiToMenuColor(device.rssi), 255, [this, i]() {
+      const BleDevice& dev = ble_devices->get(i);
+      fastpair_obj.SetSingleTarget(dev.mac,
+                                   dev.name.length() ? dev.name : macToString(dev.mac));
+      display_obj.clearScreen();
+      this->drawStatusBar();
+      wifi_scan_obj.StartScan(BT_ATTACK_FP_AUDIT, TFT_CYAN);
+    });
+  }
+  this->changeMenu(&fpAuditMenu, true);
   #endif
 }
 
@@ -5495,6 +5544,9 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
           display_obj.clearScreen();
           this->drawStatusBar();
           wifi_scan_obj.StartScan(BT_SCAN_FLIPPER, TFT_ORANGE);
+        });
+        this->addNodes(menu, "Fast Pair Audit", TFTCYAN, BLUETOOTH_SNIFF, [this]() {
+          buildFastPairMenu();
         });
         this->addNodes(menu, "FindMy Sniff", TFTWHITE, BLUETOOTH_SNIFF, [this]() {
           display_obj.clearScreen();

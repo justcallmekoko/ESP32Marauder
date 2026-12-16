@@ -10,6 +10,7 @@
 #include "ReconMission.h"
 #include "FoxHuntTarget.h"
 #include "BlerpCheck.h"
+#include "FastPairCheck.h"
 #include "BeaconFrame.h"
 #include "WdgResponse.h"
 #include "UploadStreamBuffer.h"
@@ -654,6 +655,11 @@ extern "C" {
             {
               BleDevice ble_device;
               const bool is_ibeacon = marauder::parseIBeacon(payLoad, len, ble_device.ibeacon);
+              // Fast Pair stage 1: passive service-data (0x16/0xFE2C) detect.
+              marauder::FastPairAdvInfo fp_adv;
+              marauder::parseFastPairAdv(payLoad, len, fp_adv);
+              ble_device.is_fastpair = fp_adv.has_service;
+              ble_device.fp_model_id = fp_adv.model_id;
               if (wifi_scan_obj.currentScanMode == BT_SCAN_IBEACON && !is_ibeacon) {
                 wifi_scan_obj.bt_cb_busy = false;
                 return;
@@ -679,6 +685,15 @@ extern "C" {
                 recon_obj.queueRepeat(ble_device.is_ibeacon ? 'I' : 'B', ble_device.mac, ble_device.rssi, 0);
                 ble_device.selected = ble_devices->get(device_match_check).selected;
                 ble_device.blerp_level = ble_devices->get(device_match_check).blerp_level;
+                // Retain passive Fast Pair flags and any active verdicts
+                // across advertisement refreshes.
+                ble_device.is_fastpair = ble_device.is_fastpair ||
+                                         ble_devices->get(device_match_check).is_fastpair;
+                if (ble_device.fp_model_id == 0)
+                  ble_device.fp_model_id =
+                      ble_devices->get(device_match_check).fp_model_id;
+                ble_device.fp_level =
+                    ble_devices->get(device_match_check).fp_level;
                 ble_device.name = ble_devices->get(device_match_check).name;
                 memcpy(ble_device.mac, ble_devices->get(device_match_check).mac, sizeof(mac_char));
                 ble_devices->set(device_match_check, ble_device);
@@ -1347,6 +1362,11 @@ extern "C" {
             {
               BleDevice ble_device;
               const bool is_ibeacon = marauder::parseIBeacon(payLoad.data(), len, ble_device.ibeacon);
+              // Fast Pair stage 1: passive service-data (0x16/0xFE2C) detect.
+              marauder::FastPairAdvInfo fp_adv;
+              marauder::parseFastPairAdv(payLoad.data(), len, fp_adv);
+              ble_device.is_fastpair = fp_adv.has_service;
+              ble_device.fp_model_id = fp_adv.model_id;
               if (wifi_scan_obj.currentScanMode == BT_SCAN_IBEACON && !is_ibeacon) {
                 wifi_scan_obj.bt_cb_busy = false;
                 return;
@@ -1372,6 +1392,15 @@ extern "C" {
                 recon_obj.queueRepeat(ble_device.is_ibeacon ? 'I' : 'B', ble_device.mac, ble_device.rssi, 0);
                 ble_device.selected = ble_devices->get(device_match_check).selected;
                 ble_device.blerp_level = ble_devices->get(device_match_check).blerp_level;
+                // Retain passive Fast Pair flags and any active verdicts
+                // across advertisement refreshes.
+                ble_device.is_fastpair = ble_device.is_fastpair ||
+                                         ble_devices->get(device_match_check).is_fastpair;
+                if (ble_device.fp_model_id == 0)
+                  ble_device.fp_model_id =
+                      ble_devices->get(device_match_check).fp_model_id;
+                ble_device.fp_level =
+                    ble_devices->get(device_match_check).fp_level;
                 ble_device.name = ble_devices->get(device_match_check).name;
                 memcpy(ble_device.mac, ble_devices->get(device_match_check).mac, sizeof(mac_char));
                 ble_devices->set(device_match_check, ble_device);
@@ -2913,6 +2942,11 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
   else if (scan_mode == BT_ATTACK_BLERP_CHECK) {
     #ifdef HAS_BT
       blerp_obj.StartScan(scan_mode, color);
+    #endif
+  }
+  else if (scan_mode == BT_ATTACK_FP_AUDIT) {
+    #ifdef HAS_BT
+      fastpair_obj.StartScan(scan_mode, color);
     #endif
   }
   else if (scan_mode == BT_SCAN_SKIMMERS) {
@@ -13006,6 +13040,11 @@ void WiFiScan::main(uint32_t currentTime)
   else if (currentScanMode == BT_ATTACK_BLERP_CHECK) {
     #ifdef HAS_BT
       blerp_obj.Loop(currentTime);
+    #endif
+  }
+  else if (currentScanMode == BT_ATTACK_FP_AUDIT) {
+    #ifdef HAS_BT
+      fastpair_obj.Loop(currentTime);
     #endif
   }
   else if (currentScanMode == BT_ATTACK_FINDMY_LIVE) {

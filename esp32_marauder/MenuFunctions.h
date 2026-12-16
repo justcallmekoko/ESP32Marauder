@@ -207,6 +207,7 @@ class MenuFunctions
     void buildWiFiFoxHuntMenu();
     void buildBluetoothFoxHuntMenu();
     void buildBlerpMenu();
+    void buildFastPairMenu();
     void buildFoxTargetList(FoxHuntListKind type, int context_ap = -1);
     void buildFoxSortMenu();
     void buildFoxFilterMenu();
@@ -307,6 +308,7 @@ class MenuFunctions
     Menu foxFilterMenu;
 
     Menu blerpMenu;
+    Menu fpAuditMenu;
 
     #ifdef HAS_DIRECT_UPLOAD
       Menu deleteAllMenu;
