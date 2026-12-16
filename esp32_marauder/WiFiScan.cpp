@@ -9,6 +9,7 @@
 #endif
 #include "ReconMission.h"
 #include "FoxHuntTarget.h"
+#include "BlerpCheck.h"
 #include "BeaconFrame.h"
 #include "WdgResponse.h"
 #include "UploadStreamBuffer.h"
@@ -2907,6 +2908,11 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
       RunSwiftpairSpam(scan_mode, color);
     #endif
   }
+  else if (scan_mode == BT_ATTACK_BLERP_CHECK) {
+    #ifdef HAS_BT
+      blerp_obj.StartScan(scan_mode, color);
+    #endif
+  }
   else if (scan_mode == BT_SCAN_SKIMMERS) {
     #ifdef HAS_BT
       RunBluetoothScan(scan_mode, color);
@@ -3169,6 +3175,9 @@ bool WiFiScan::shutdownBLE() {
 
 // Function to stop all wifi scans
 void WiFiScan::StopScan(uint8_t scan_mode) {
+  #ifdef HAS_BT
+    blerp_obj.Stop();
+  #endif
   #ifdef HAS_SD
     if ((currentScanMode == REMOTE_ID_SCAN_ALL) ||
         (currentScanMode == REMOTE_ID_SCAN_TARGET))
@@ -12991,6 +13000,11 @@ void WiFiScan::main(uint32_t currentTime)
       this->channelHop();
     }
     this->packetRateLoop(currentTime);
+  }
+  else if (currentScanMode == BT_ATTACK_BLERP_CHECK) {
+    #ifdef HAS_BT
+      blerp_obj.Loop(currentTime);
+    #endif
   }
   else if (currentScanMode == BT_ATTACK_FINDMY_LIVE) {
     #ifdef HAS_NIMBLE_2

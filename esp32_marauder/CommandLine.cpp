@@ -1,5 +1,6 @@
 #include "CommandLine.h"
 #include "SdStreamProtocol.h"
+#include "BlerpCheck.h"
 #include "mbedtls/base64.h"
 
 // GCOVR_EXCL_START -- serial protocol output depends on Arduino Serial.
@@ -368,6 +369,7 @@ void CommandLine::runCommand(String input) {
       Serial.println(HELP_BT_SPAM_CMD);
       Serial.println(HELP_BT_FINDMY_CMD);
       Serial.println(HELP_BT_SPOOFAT_CMD);
+      Serial.println(HELP_BT_BLERP_CMD);
       Serial.println(HELP_BT_SKIM_CMD);
     #endif
     Serial.println(HELP_BRIGHTNESS_CMD);
@@ -1474,6 +1476,33 @@ void CommandLine::runCommand(String input) {
         // General bluetooth sniff
         else {
           this->startScanFromCLI(BT_SCAN_ALL, TFT_GREEN, "Bluetooth scan");
+        }
+      #else
+        Serial.println(F("Bluetooth not supported"));
+      #endif
+    }
+    else if (cmd_args.get(0) == BT_BLERP_CMD) {
+      #ifdef HAS_BT
+        int blerp_sw = this->argSearch(&cmd_args, "-t");
+        if (this->argSearch(&cmd_args, "-s") != -1) {
+          blerp_obj.SetSweepSaved(true);
+          this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP saved sweep");
+        }
+        else if (blerp_sw != -1) {
+          int blerp_index = cmd_args.get(blerp_sw + 1).toInt();
+          if ((blerp_index >= 0) && (blerp_index < ble_devices->size())) {
+            const BleDevice& target = ble_devices->get(blerp_index);
+            blerp_obj.SetSingleTarget(target.mac,
+                                      target.name.length() ? target.name : macToString(target.mac));
+            this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP check");
+          }
+          else {
+            Serial.println(F("Invalid device index"));
+            return;
+          }
+        }
+        else {
+          this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP check");
         }
       #else
         Serial.println(F("Bluetooth not supported"));
