@@ -1,6 +1,7 @@
 #include "MenuFunctions.h"
 #include "MenuMarquee.h"
 #include "CommandLine.h"
+#include "BlerpCheck.h"
 #include "OwnedListLifecycle.h"
 #include "CensorText.h"
 #include "lang_var.h"
@@ -2214,6 +2215,41 @@ void MenuFunctions::buildBluetoothFoxHuntMenu() {
   this->addNodes(&foxHuntMenu, "Meta", TFTWHITE, BLUETOOTH, [this]() { buildFoxTargetList(FoxHuntListKind::META_TARGETS); });
   this->addNodes(&foxHuntMenu, "Flock", TFTORANGE, FLOCK, [this]() { buildFoxTargetList(FoxHuntListKind::FLOCK_TARGETS); });
   this->changeMenu(&foxHuntMenu, true);
+}
+
+// BLERP Check: sweep every connectable BLE device, or probe a single device
+// picked from the retained BLE list (populated by the BLE sniff scans).
+void MenuFunctions::buildBlerpMenu() {
+  #ifdef HAS_BT
+  blerpMenu.list->clear();
+  blerpMenu.parentMenu = &bluetoothAttackMenu;
+  this->addNodes(&blerpMenu, text09, TFTLIGHTGREY, 0, [this]() { this->changeMenu(blerpMenu.parentMenu, true); });
+  this->addNodes(&blerpMenu, "Sweep All Devices", TFTORANGE, ATTACKS, [this]() {
+    display_obj.clearScreen();
+    this->drawStatusBar();
+    wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);
+  });
+  this->addNodes(&blerpMenu, "Refresh", TFTYELLOW, 255, [this]() { buildBlerpMenu(); });
+
+  if (ble_devices == nullptr || ble_devices->size() == 0) {
+    this->addNodes(&blerpMenu, "No devices. Sniff BT first.", TFTDARKGREY, 255, [this]() { buildBlerpMenu(); });
+  }
+
+  for (int i = 0; i < ble_devices->size(); i++) {
+    const BleDevice& device = ble_devices->get(i);
+    String label = String(device.rssi) + " " +
+                   screenIdentifier(device.name.length() ? device.name : macToString(device.mac));
+    this->addNodes(&blerpMenu, label.c_str(), rssiToMenuColor(device.rssi), 255, [this, i]() {
+      const BleDevice& dev = ble_devices->get(i);
+      blerp_obj.SetSingleTarget(dev.mac,
+                                dev.name.length() ? dev.name : macToString(dev.mac));
+      display_obj.clearScreen();
+      this->drawStatusBar();
+      wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);
+    });
+  }
+  this->changeMenu(&blerpMenu, true);
+  #endif
 }
 
 // Function to build the menus
@@ -4479,9 +4515,7 @@ void MenuFunctions::buildBluetoothAttackMenu()
     wifi_scan_obj.StartScan(BT_ATTACK_SPAM_ALL, TFT_MAGENTA);
   });
   this->addNodes(&bluetoothAttackMenu, "BLERP Check", TFTORANGE, ATTACKS, [this]() {
-    display_obj.clearScreen();
-    this->drawStatusBar();
-    wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);
+    buildBlerpMenu();
   });
 
 #endif

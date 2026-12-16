@@ -45,6 +45,11 @@ class BlerpChecker {
   void Stop();
   bool IsActive() const { return state != BlerpState::IDLE; }
 
+  // Probe only this device (from the menu device list or `blerp -t <index>`)
+  // instead of sweeping everything found by the built-in scan. Consumed by
+  // the next StartScan().
+  void SetSingleTarget(const uint8_t mac[6], const String& name);
+
   // Entry points invoked from the NimBLE host task.
   void handleScanResult(const NimBLEAdvertisedDevice* device);
   void handleScanEnd();
@@ -54,8 +59,7 @@ class BlerpChecker {
   void handleAuthComplete();
 
  private:
-  void showStatus(const String& text, uint16_t color);
-  void showCounters();
+  void streamLine(const String& text);
   void cleanupClient();
   void resetProbeFlags();
   bool readSecurityState(ble_gap_conn_desc* desc);
@@ -87,6 +91,12 @@ class BlerpChecker {
   uint8_t amber_count = 0;
   uint8_t green_count = 0;
   uint8_t skip_count = 0;
+
+  bool single_target = false;
+  uint8_t single_mac[6] = {0};
+  String single_name;
+  bool single_run = false;
+  uint8_t probe_addr_type = 0;
 };
 
 extern BlerpChecker blerp_obj;

@@ -4,6 +4,7 @@
 
 #include "Display.h"
 #include "WiFiScan.h"
+#include "utils.h"
 
 BlerpChecker blerp_obj;
 
@@ -57,6 +58,15 @@ String blerpDisplayName(const String& name) {
   return name;
 }
 
+// ble_devices stores NimBLE native LSB-first bytes; format MSB-first so the
+// printed MAC matches the NimBLE toString output used by the CLI `list -b`.
+static String blerpNativeMacToString(const uint8_t* native) {
+  char buf[18];
+  snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", native[5],
+           native[4], native[3], native[2], native[1], native[0]);
+  return String(buf);
+}
+
 }  // namespace
 
 void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
@@ -70,6 +80,7 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   skip_count = 0;
   target_count = 0;
   target_index = 0;
+  single_run = false;
 
   NimBLEDevice::init("");
   // Act as a total stranger: no bond storage, no MITM, and we offer only
@@ -80,12 +91,40 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
 
   #ifdef HAS_SCREEN
+    // Title bar + scrolling text area, same layout as the BLE sniff scans.
     display_obj.clearScreen();
+    display_obj.TOP_FIXED_AREA_2 = 48;
+    display_obj.tteBar = true;
+    display_obj.print_delay_1 = 15;
+    display_obj.print_delay_2 = 10;
+    display_obj.tft.setTextWrap(false);
     display_obj.tft.fillRect(0, 16, TFT_WIDTH, 16, title_color);
     display_obj.tft.setTextColor(TFT_BLACK, title_color);
     display_obj.tft.drawCentreString("BLERP Check", TFT_WIDTH / 2, 16, 2);
-    showStatus("Scanning...", TFT_WHITE);
+    display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
   #endif
+
+  if (single_target) {
+    String mac_str = blerpNativeMacToString(single_mac);
+    // single_mac holds NimBLE native (LSB-first) bytes as stored in
+    // ble_devices; ble_addr_t takes them as-is. Start with public type
+    // and retry as random on connect failure (see Loop()).
+    ble_addr_t sel;
+    sel.type = BLE_ADDR_PUBLIC;
+    memcpy(sel.val, single_mac, sizeof(sel.val));
+    targets[0].address = NimBLEAddress(sel);
+    targets[0].name = single_name;
+    target_count = 1;
+    single_target = false;
+    single_run = true;
+    probe_addr_type = BLE_ADDR_PUBLIC;
+    streamLine("Target: " + blerpDisplayName(single_name) + " " +
+                 String(mac_str.c_str()));
+    Serial.println(F("BLERP: single target probe"));
+    state = BlerpState::CONNECTING;
+    state_start_ms = millis();
+    return;
+  }
 
   state = BlerpState::SCANNING;
   scan_done = false;
@@ -100,6 +139,7 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   p_scan->setScanCallbacks(&scan_callbacks, false);
   p_scan->clearResults();
   p_scan->start(BLERP_SCAN_SECONDS);
+  streamLine("Scanning " + String(BLERP_SCAN_SECONDS) + "s for BLE targets...");
   Serial.print(F("BLERP: scanning "));
   Serial.print(BLERP_SCAN_SECONDS);
   Serial.println(F("s for connectable targets"));
@@ -111,14 +151,15 @@ void BlerpChecker::Loop(uint32_t currentTime) {
       if (scan_done) {
         if (target_count == 0) {
           Serial.println(F("BLERP: no connectable targets found"));
-          showStatus("No targets", TFT_YELLOW);
+          streamLine(MAGENTA_KEY "No connectable targets found");
           printSummary();
           state = BlerpState::DONE;
         } else {
           Serial.print(F("BLERP: probing "));
           Serial.print(target_count);
           Serial.println(F(" target(s)"));
-          showStatus("Found " + String((int)target_count) + " targets", TFT_WHITE);
+          streamLine("Found " + String((int)target_count) +
+                       " connectable target(s)");
           state = BlerpState::CONNECTING;
           state_start_ms = currentTime;
         }
@@ -142,9 +183,9 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         Serial.print(F(" \""));
         Serial.print(blerpDisplayName(target.name));
         Serial.println(F("\" connecting..."));
-        showStatus("Probe " + String((int)(target_index + 1)) + "/" +
-                     String((int)target_count) + " " + blerpDisplayName(target.name),
-                   TFT_WHITE);
+        streamLine("> " + String((int)(target_index + 1)) + "/" +
+                     String((int)target_count) + " " +
+                     blerpDisplayName(target.name));
 
         client = NimBLEDevice::createClient();
         if (client == nullptr) {
@@ -176,6 +217,18 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         Serial.print(F("BLERP: connect failed rc="));
         Serial.println(conn_fail_reason);
         cleanupClient();
+        if (single_run && probe_addr_type == BLE_ADDR_PUBLIC) {
+          // Selected device may use a random address; retry once.
+          probe_addr_type = BLE_ADDR_RANDOM;
+          ble_addr_t sel;
+          sel.type = BLE_ADDR_RANDOM;
+          memcpy(sel.val, single_mac, sizeof(sel.val));
+          targets[0].address = NimBLEAddress(sel);
+          streamLine("  retrying as random address");
+          resetProbeFlags();
+          state_start_ms = currentTime;
+          break;
+        }
         marauder::BlerpProbeFacts facts;
         facts.connected = false;
         concludeProbe(facts);
@@ -183,6 +236,17 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         Serial.println(F("BLERP: connect timeout"));
         client->disconnect();
         cleanupClient();
+        if (single_run && probe_addr_type == BLE_ADDR_PUBLIC) {
+          probe_addr_type = BLE_ADDR_RANDOM;
+          ble_addr_t sel;
+          sel.type = BLE_ADDR_RANDOM;
+          memcpy(sel.val, single_mac, sizeof(sel.val));
+          targets[0].address = NimBLEAddress(sel);
+          streamLine("  retrying as random address");
+          resetProbeFlags();
+          state_start_ms = currentTime;
+          break;
+        }
         marauder::BlerpProbeFacts facts;
         facts.connected = false;
         concludeProbe(facts);
@@ -339,17 +403,25 @@ void BlerpChecker::concludeProbe(const marauder::BlerpProbeFacts& facts) {
   Serial.println(F("\""));
 
   #ifdef HAS_SCREEN
-    uint16_t verdict_color = TFT_GREEN;
-    if (conclusion.verdict == marauder::BlerpVerdict::RED)
-      verdict_color = TFT_RED;
-    else if (conclusion.verdict == marauder::BlerpVerdict::AMBER)
-      verdict_color = TFT_YELLOW;
-    else if (conclusion.verdict == marauder::BlerpVerdict::SKIP)
-      verdict_color = TFT_DARKGREY;
-    showStatus(blerpDisplayName(target.name) + " => " +
-                 marauder::blerpVerdictName(conclusion.verdict),
-               verdict_color);
-    showCounters();
+    // Color macro must be the first character of the line (see
+    // Display::processAndPrintString).
+    String verdict_line;
+    switch (conclusion.verdict) {
+      case marauder::BlerpVerdict::RED:
+        verdict_line = RED_KEY "  RED: ";
+        break;
+      case marauder::BlerpVerdict::AMBER:
+        verdict_line = MAGENTA_KEY "  AMBER: ";
+        break;
+      case marauder::BlerpVerdict::GREEN:
+        verdict_line = GREEN_KEY "  GREEN: ";
+        break;
+      default:
+        verdict_line = WHITE_KEY "  SKIP: ";
+        break;
+    }
+    verdict_line += conclusion.reason.c_str();
+    streamLine(verdict_line);
   #endif
 
   if (facts.connected && !disconnected)
@@ -382,27 +454,22 @@ void BlerpChecker::printSummary() {
   Serial.println((int)skip_count);
 
   #ifdef HAS_SCREEN
-    showStatus("Done R:" + String((int)red_count) + " A:" +
-                     String((int)amber_count) + " G:" + String((int)green_count),
-               red_count > 0 ? TFT_RED : TFT_GREEN);
+    streamLine(WHITE_KEY "Done  R:" + String((int)red_count) +
+                 " A:" + String((int)amber_count) +
+                 " G:" + String((int)green_count) +
+                 " S:" + String((int)skip_count));
   #endif
 }
 
-void BlerpChecker::showStatus(const String& text, uint16_t color) {
-  #ifdef HAS_SCREEN
-    display_obj.tft.setTextColor(color, TFT_BLACK);
-    display_obj.showCenterText(text.c_str(), TFT_HEIGHT / 2);
-  #endif
+void BlerpChecker::SetSingleTarget(const uint8_t mac[6], const String& name) {
+  memcpy(single_mac, mac, sizeof(single_mac));
+  single_name = name;
+  single_target = true;
 }
 
-void BlerpChecker::showCounters() {
+void BlerpChecker::streamLine(const String& text) {
   #ifdef HAS_SCREEN
-    display_obj.tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-    String counters = "R:" + String((int)red_count) +
-                      " A:" + String((int)amber_count) +
-                      " G:" + String((int)green_count) +
-                      " S:" + String((int)skip_count);
-    display_obj.showCenterText(counters.c_str(), (TFT_HEIGHT / 2) + 30);
+    display_obj.queueLine(text);
   #endif
 }
 
