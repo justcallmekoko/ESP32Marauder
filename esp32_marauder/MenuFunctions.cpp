@@ -2230,6 +2230,7 @@ void MenuFunctions::buildBlerpMenu() {
   blerpMenu.parentMenu = &bluetoothAttackMenu;
   this->addNodes(&blerpMenu, text09, TFTLIGHTGREY, 0, [this]() { this->changeMenu(blerpMenu.parentMenu, true); });
   this->addNodes(&blerpMenu, "Sweep All Devices", TFTORANGE, ATTACKS, [this]() {
+    blerp_obj.SetSweepSaved(true);
     display_obj.clearScreen();
     this->drawStatusBar();
     wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);

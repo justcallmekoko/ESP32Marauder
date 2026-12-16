@@ -8,6 +8,8 @@
 
 BlerpChecker blerp_obj;
 
+extern LinkedList<BleDevice>* ble_devices;
+
 namespace {
 
 // NimBLE host-task callbacks. All of these just record events; the state
@@ -81,6 +83,7 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   target_count = 0;
   target_index = 0;
   single_run = false;
+  sweep_saved_run = false;
 
   NimBLEDevice::init("");
   // Act as a total stranger: no bond storage, no MITM, and we offer only
@@ -109,6 +112,7 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
 
   if (single_target) {
     String mac_str = blerpNativeMacToString(single_mac);
+    memcpy(cur_native_mac, single_mac, sizeof(cur_native_mac));
     // single_mac holds NimBLE native (LSB-first) bytes as stored in
     // ble_devices; ble_addr_t takes them as-is. Start with public type
     // and retry as random on connect failure (see Loop()).
@@ -124,6 +128,30 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
     streamLine("Target: " + blerpDisplayName(single_name) + " " +
                  String(mac_str.c_str()));
     Serial.println(F("BLERP: single target probe"));
+    state = BlerpState::CONNECTING;
+    state_start_ms = millis();
+    return;
+  }
+
+  if (sweep_saved) {
+    sweep_saved_run = true;
+    sweep_saved = false;  // request consumed by this StartScan()
+    if (ble_devices == nullptr || ble_devices->size() == 0) {
+      streamLine(MAGENTA_KEY "No saved BLE devices. Sniff BT first.");
+      printSummary();
+      state = BlerpState::DONE;
+      return;
+    }
+    int saved_count = ble_devices->size();
+    if (saved_count > 250)
+      saved_count = 250;
+    target_count = (uint8_t)saved_count;
+    target_index = 0;
+    loadSavedTarget(0);
+    streamLine("Sweeping " + String(saved_count) + " saved device(s)...");
+    Serial.print(F("BLERP: sweeping saved device list ("));
+    Serial.print(saved_count);
+    Serial.println(F(" devices)"));
     state = BlerpState::CONNECTING;
     state_start_ms = millis();
     return;
@@ -176,7 +204,7 @@ void BlerpChecker::Loop(uint32_t currentTime) {
     case BlerpState::CONNECTING: {
       if (client == nullptr) {
         resetProbeFlags();
-        const BlerpTarget& target = targets[target_index];
+        const BlerpTarget& target = targets[active_slot()];
         Serial.print(F("BLERP ["));
         Serial.print((int)(target_index + 1));
         Serial.print(F("/"));
@@ -220,15 +248,9 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         Serial.print(F("BLERP: connect failed rc="));
         Serial.println(conn_fail_reason);
         cleanupClient();
-        if (single_run && probe_addr_type == BLE_ADDR_PUBLIC) {
+        if (per_device_retry()) {
           // Selected device may use a random address; retry once.
-          probe_addr_type = BLE_ADDR_RANDOM;
-          ble_addr_t sel;
-          sel.type = BLE_ADDR_RANDOM;
-          memcpy(sel.val, single_mac, sizeof(sel.val));
-          targets[0].address = NimBLEAddress(sel);
-          streamLine("  retrying as random address");
-          resetProbeFlags();
+          retryAsRandom();
           state_start_ms = currentTime;
           break;
         }
@@ -239,14 +261,8 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         Serial.println(F("BLERP: connect timeout"));
         client->disconnect();
         cleanupClient();
-        if (single_run && probe_addr_type == BLE_ADDR_PUBLIC) {
-          probe_addr_type = BLE_ADDR_RANDOM;
-          ble_addr_t sel;
-          sel.type = BLE_ADDR_RANDOM;
-          memcpy(sel.val, single_mac, sizeof(sel.val));
-          targets[0].address = NimBLEAddress(sel);
-          streamLine("  retrying as random address");
-          resetProbeFlags();
+        if (per_device_retry()) {
+          retryAsRandom();
           state_start_ms = currentTime;
           break;
         }
@@ -371,7 +387,7 @@ void BlerpChecker::resetProbeFlags() {
 }
 
 void BlerpChecker::concludeProbe(const marauder::BlerpProbeFacts& facts) {
-  const BlerpTarget& target = targets[target_index];
+  const BlerpTarget& target = targets[active_slot()];
   const marauder::BlerpProbeConclusion conclusion = marauder::blerpConclude(facts);
 
   switch (conclusion.verdict) {
@@ -441,6 +457,8 @@ void BlerpChecker::advanceTarget(uint32_t currentTime) {
     printSummary();
     state = BlerpState::DONE;
   } else {
+    if (sweep_saved_run)
+      loadSavedTarget(target_index);
     state = BlerpState::CONNECTING;
     state_start_ms = currentTime;
   }
@@ -468,6 +486,39 @@ void BlerpChecker::SetSingleTarget(const uint8_t mac[6], const String& name) {
   memcpy(single_mac, mac, sizeof(single_mac));
   single_name = name;
   single_target = true;
+  sweep_saved = false;
+}
+
+void BlerpChecker::SetSweepSaved(bool enabled) {
+  sweep_saved = enabled;
+  if (enabled)
+    single_target = false;
+}
+
+// Load ble_devices[index] (retained from a previous BT sniff scan) into
+// target slot 0 as the current probe target.
+void BlerpChecker::loadSavedTarget(uint8_t index) {
+  const BleDevice& device = ble_devices->get(index);
+  memcpy(cur_native_mac, device.mac, sizeof(cur_native_mac));
+  probe_addr_type = BLE_ADDR_PUBLIC;
+  ble_addr_t sel;
+  sel.type = BLE_ADDR_PUBLIC;
+  memcpy(sel.val, cur_native_mac, sizeof(sel.val));
+  targets[0].address = NimBLEAddress(sel);
+  targets[0].name = device.name.length() ? device.name
+                                         : blerpNativeMacToString(cur_native_mac);
+}
+
+// Selected devices may use a random address; retry the current target once
+// as random.
+void BlerpChecker::retryAsRandom() {
+  probe_addr_type = BLE_ADDR_RANDOM;
+  ble_addr_t sel;
+  sel.type = BLE_ADDR_RANDOM;
+  memcpy(sel.val, cur_native_mac, sizeof(sel.val));
+  targets[0].address = NimBLEAddress(sel);
+  streamLine("  retrying as random address");
+  resetProbeFlags();
 }
 
 void BlerpChecker::streamLine(const String& text) {

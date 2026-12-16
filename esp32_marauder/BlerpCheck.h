@@ -50,6 +50,11 @@ class BlerpChecker {
   // the next StartScan().
   void SetSingleTarget(const uint8_t mac[6], const String& name);
 
+  // Sweep the retained BLE device list (from a previous BT sniff scan),
+  // iterating every saved device instead of running a fresh scan. Consumed
+  // by the next StartScan().
+  void SetSweepSaved(bool enabled = true);
+
   // Entry points invoked from the NimBLE host task.
   void handleScanResult(const NimBLEAdvertisedDevice* device);
   void handleScanEnd();
@@ -66,6 +71,13 @@ class BlerpChecker {
   void concludeProbe(const marauder::BlerpProbeFacts& facts);
   void advanceTarget(uint32_t currentTime);
   void printSummary();
+  void loadSavedTarget(uint8_t index);
+  void retryAsRandom();
+  bool per_device_retry() const {
+    return (single_run || sweep_saved_run) &&
+           probe_addr_type == BLE_ADDR_PUBLIC;
+  }
+  uint8_t active_slot() const { return sweep_saved_run ? 0 : target_index; }
 
   BlerpState state = BlerpState::IDLE;
   uint8_t scan_mode = 0;
@@ -97,6 +109,12 @@ class BlerpChecker {
   String single_name;
   bool single_run = false;
   uint8_t probe_addr_type = 0;
+
+  bool sweep_saved = false;
+  bool sweep_saved_run = false;
+  // NimBLE-native (LSB-first) MAC of the device currently being probed in
+  // single/saved-sweep modes, used for the public->random address retry.
+  uint8_t cur_native_mac[6] = {0};
 };
 
 extern BlerpChecker blerp_obj;

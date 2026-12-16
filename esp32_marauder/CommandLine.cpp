@@ -1484,7 +1484,11 @@ void CommandLine::runCommand(String input) {
     else if (cmd_args.get(0) == BT_BLERP_CMD) {
       #ifdef HAS_BT
         int blerp_sw = this->argSearch(&cmd_args, "-t");
-        if (blerp_sw != -1) {
+        if (this->argSearch(&cmd_args, "-s") != -1) {
+          blerp_obj.SetSweepSaved(true);
+          this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP saved sweep");
+        }
+        else if (blerp_sw != -1) {
           int blerp_index = cmd_args.get(blerp_sw + 1).toInt();
           if ((blerp_index >= 0) && (blerp_index < ble_devices->size())) {
             const BleDevice& target = ble_devices->get(blerp_index);
