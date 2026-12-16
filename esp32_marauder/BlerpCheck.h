@@ -5,8 +5,10 @@
 
 #ifdef HAS_BT
 
+#include <Arduino.h>
 #include <NimBLEDevice.h>
 #include "BlerpVerdict.h"
+#include "BlerpUiLayout.h"
 
 // BLERP (BLE Re-pairing) PoC: connect to bonded-looking peripherals as a
 // total stranger, send an SMP security request, and observe whether the
@@ -21,6 +23,7 @@
 #define BLERP_OBSERVE_TIMEOUT_MS 7000
 #define BLERP_POLL_INTERVAL_MS 250
 #define BLERP_TARGET_GAP_MS 800
+#define BLERP_FINDING_CAPACITY 12
 
 enum class BlerpState : uint8_t {
   IDLE,
@@ -35,6 +38,12 @@ enum class BlerpState : uint8_t {
 struct BlerpTarget {
   NimBLEAddress address;
   String name;
+};
+
+struct BlerpFinding {
+  char name[24] = {0};
+  char mac[18] = {0};
+  marauder::BlerpVerdict verdict = marauder::BlerpVerdict::SKIP;
 };
 
 class BlerpChecker {
@@ -65,7 +74,14 @@ class BlerpChecker {
   void handleAuthComplete();
 
  private:
-  void streamLine(const String& text);
+  void setSavedResult(marauder::BlerpVerdict verdict);
+  void addFinding(const BlerpTarget& target, marauder::BlerpVerdict verdict);
+  #ifdef HAS_SCREEN
+    void drawScreen();
+    void drawActivity(const char* phase);
+    void drawFindings();
+    void drawFooter();
+  #endif
   void beginCleanup(bool retry);
   void cleanupClient();
   void resetProbeFlags();
@@ -108,6 +124,11 @@ class BlerpChecker {
   uint8_t amber_count = 0;
   uint8_t green_count = 0;
   uint8_t skip_count = 0;
+  BlerpFinding findings[BLERP_FINDING_CAPACITY];
+  uint8_t finding_count = 0;
+  #ifdef HAS_SCREEN
+    marauder::BlerpUiLayout ui_layout;
+  #endif
 
   bool single_target = false;
   uint8_t single_mac[6] = {0};

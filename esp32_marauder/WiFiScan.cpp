@@ -678,6 +678,7 @@ extern "C" {
               if (device_match_check >= 0) {
                 recon_obj.queueRepeat(ble_device.is_ibeacon ? 'I' : 'B', ble_device.mac, ble_device.rssi, 0);
                 ble_device.selected = ble_devices->get(device_match_check).selected;
+                ble_device.blerp_level = ble_devices->get(device_match_check).blerp_level;
                 ble_device.name = ble_devices->get(device_match_check).name;
                 memcpy(ble_device.mac, ble_devices->get(device_match_check).mac, sizeof(mac_char));
                 ble_devices->set(device_match_check, ble_device);
@@ -1370,6 +1371,7 @@ extern "C" {
               if (device_match_check >= 0) {
                 recon_obj.queueRepeat(ble_device.is_ibeacon ? 'I' : 'B', ble_device.mac, ble_device.rssi, 0);
                 ble_device.selected = ble_devices->get(device_match_check).selected;
+                ble_device.blerp_level = ble_devices->get(device_match_check).blerp_level;
                 ble_device.name = ble_devices->get(device_match_check).name;
                 memcpy(ble_device.mac, ble_devices->get(device_match_check).mac, sizeof(mac_char));
                 ble_devices->set(device_match_check, ble_device);

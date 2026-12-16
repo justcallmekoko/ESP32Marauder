@@ -16,6 +16,23 @@ enum class BlerpVerdict : uint8_t {
   GREEN   // no unauthenticated re-pairing observed
 };
 
+// Stored in each retained BLE device as one byte. Larger values mean a
+// stronger observed finding; SKIP is an inconclusive sentinel, not a risk.
+enum class BlerpRiskLevel : uint8_t {
+  UNTESTED = 0,
+  GREEN = 1,
+  AMBER = 2,
+  RED = 3,
+  SKIP = 255
+};
+
+constexpr BlerpRiskLevel blerpRiskLevel(BlerpVerdict verdict) {
+  return verdict == BlerpVerdict::RED ? BlerpRiskLevel::RED :
+         verdict == BlerpVerdict::AMBER ? BlerpRiskLevel::AMBER :
+         verdict == BlerpVerdict::GREEN ? BlerpRiskLevel::GREEN :
+                                         BlerpRiskLevel::SKIP;
+}
+
 struct BlerpProbeFacts {
   bool connected = false;
   bool encrypted = false;
