@@ -101,6 +101,9 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
     display_obj.tft.fillRect(0, 16, TFT_WIDTH, 16, title_color);
     display_obj.tft.setTextColor(TFT_BLACK, title_color);
     display_obj.tft.drawCentreString("BLERP Check", TFT_WIDTH / 2, 16, 2);
+    #ifdef HAS_ILI9341
+      display_obj.touchToExit();
+    #endif
     display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
   #endif
 
