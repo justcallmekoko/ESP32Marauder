@@ -60,6 +60,19 @@ String blerpDisplayName(const String& name) {
   return name;
 }
 
+#ifdef HAS_SCREEN
+String blerpFitText(TFT_eSPI& tft, const String& value, int max_width,
+                    uint8_t font) {
+  if (tft.textWidth(value, font) <= max_width)
+    return value;
+  String fitted = value;
+  while (fitted.length() > 0 &&
+         tft.textWidth(fitted + "...", font) > max_width)
+    fitted.remove(fitted.length() - 1);
+  return fitted + "...";
+}
+#endif
+
 // ble_devices stores NimBLE native LSB-first bytes; format MSB-first so the
 // printed MAC matches the NimBLE toString output used by the CLI `list -b`.
 static String blerpNativeMacToString(const uint8_t* native) {
@@ -73,6 +86,10 @@ static String blerpNativeMacToString(const uint8_t* native) {
 
 void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   Stop();
+  if (client != nullptr) {
+    Serial.println(F("BLERP: previous BLE client is still closing"));
+    return;
+  }
 
   scan_mode = scan_mode_in;
   title_color = color;
@@ -80,6 +97,7 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   amber_count = 0;
   green_count = 0;
   skip_count = 0;
+  finding_count = 0;
   target_count = 0;
   target_index = 0;
   single_run = false;
@@ -94,24 +112,10 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
 
   #ifdef HAS_SCREEN
-    // Title bar + scrolling text area, same layout as the BLE sniff scans.
-    display_obj.clearScreen();
-    display_obj.TOP_FIXED_AREA_2 = 48;
-    display_obj.tteBar = true;
-    display_obj.print_delay_1 = 15;
-    display_obj.print_delay_2 = 10;
-    display_obj.tft.setTextWrap(false);
-    display_obj.tft.fillRect(0, 16, TFT_WIDTH, 16, title_color);
-    display_obj.tft.setTextColor(TFT_BLACK, title_color);
-    display_obj.tft.drawCentreString("BLERP Check", TFT_WIDTH / 2, 16, 2);
-    #ifdef HAS_ILI9341
-      display_obj.touchToExit();
-    #endif
-    display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    drawScreen();
   #endif
 
   if (single_target) {
-    String mac_str = blerpNativeMacToString(single_mac);
     memcpy(cur_native_mac, single_mac, sizeof(cur_native_mac));
     // single_mac holds NimBLE native (LSB-first) bytes as stored in
     // ble_devices; ble_addr_t takes them as-is. Start with public type
@@ -125,11 +129,12 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
     single_target = false;
     single_run = true;
     probe_addr_type = BLE_ADDR_PUBLIC;
-    streamLine("Target: " + blerpDisplayName(single_name) + " " +
-                 String(mac_str.c_str()));
     Serial.println(F("BLERP: single target probe"));
     state = BlerpState::CONNECTING;
     state_start_ms = millis();
+    #ifdef HAS_SCREEN
+      drawActivity("Connecting");
+    #endif
     return;
   }
 
@@ -137,9 +142,8 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
     sweep_saved_run = true;
     sweep_saved = false;  // request consumed by this StartScan()
     if (ble_devices == nullptr || ble_devices->size() == 0) {
-      streamLine(MAGENTA_KEY "No saved BLE devices. Sniff BT first.");
-      printSummary();
       state = BlerpState::DONE;
+      printSummary();
       return;
     }
     int saved_count = ble_devices->size();
@@ -148,12 +152,14 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
     target_count = (uint8_t)saved_count;
     target_index = 0;
     loadSavedTarget(0);
-    streamLine("Sweeping " + String(saved_count) + " saved device(s)...");
     Serial.print(F("BLERP: sweeping saved device list ("));
     Serial.print(saved_count);
     Serial.println(F(" devices)"));
     state = BlerpState::CONNECTING;
     state_start_ms = millis();
+    #ifdef HAS_SCREEN
+      drawActivity("Connecting");
+    #endif
     return;
   }
 
@@ -170,7 +176,9 @@ void BlerpChecker::StartScan(uint8_t scan_mode_in, uint16_t color) {
   p_scan->setScanCallbacks(&scan_callbacks, false);
   p_scan->clearResults();
   p_scan->start(BLERP_SCAN_SECONDS);
-  streamLine("Scanning " + String(BLERP_SCAN_SECONDS) + "s for BLE targets...");
+  #ifdef HAS_SCREEN
+    drawActivity("Scanning BLE");
+  #endif
   Serial.print(F("BLERP: scanning "));
   Serial.print(BLERP_SCAN_SECONDS);
   Serial.println(F("s for connectable targets"));
@@ -182,17 +190,17 @@ void BlerpChecker::Loop(uint32_t currentTime) {
       if (scan_done) {
         if (target_count == 0) {
           Serial.println(F("BLERP: no connectable targets found"));
-          streamLine(MAGENTA_KEY "No connectable targets found");
-          printSummary();
           state = BlerpState::DONE;
+          printSummary();
         } else {
           Serial.print(F("BLERP: probing "));
           Serial.print(target_count);
           Serial.println(F(" target(s)"));
-          streamLine("Found " + String((int)target_count) +
-                       " connectable target(s)");
           state = BlerpState::CONNECTING;
           state_start_ms = currentTime;
+          #ifdef HAS_SCREEN
+            drawActivity("Connecting");
+          #endif
         }
       } else if (currentTime - state_start_ms > BLERP_SCAN_GUARD_MS) {
         // Scan-end callback never fired; proceed with whatever we have.
@@ -214,9 +222,10 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         Serial.print(F(" \""));
         Serial.print(blerpDisplayName(target.name));
         Serial.println(F("\" connecting..."));
-        streamLine("> " + String((int)(target_index + 1)) + "/" +
-                     String((int)target_count) + " " +
-                     blerpDisplayName(target.name));
+        #ifdef HAS_SCREEN
+          drawActivity(probe_addr_type == BLE_ADDR_RANDOM
+                           ? "Retry random address" : "Connecting");
+        #endif
 
         client = NimBLEDevice::createClient();
         if (client == nullptr) {
@@ -228,30 +237,34 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         client->setClientCallbacks(&client_callbacks, false);
         // Async connect, skip service discovery and MTU exchange: we only
         // care about the link-layer/SMP behaviour.
-        if (!client->connect(target.address, false, true, false)) {
-          cleanupClient();
+        if (client->connect(target.address, false, true, false))
+          connect_pending = true;
+        else if (per_device_retry())
+          beginCleanup(true);
+        else {
           marauder::BlerpProbeFacts facts;
-          facts.connected = false;
           concludeProbe(facts);
         }
         break;
       }
 
       if (conn_ok) {
+        connect_pending = false;
         int rc = ble_gap_security_initiate(client->getConnHandle());
         Serial.print(F("BLERP: security request sent rc="));
         Serial.println(rc);
+        #ifdef HAS_SCREEN
+          drawActivity("Observing security");
+        #endif
         state = BlerpState::OBSERVING;
         state_start_ms = currentTime;
         last_poll_ms = 0;
       } else if (conn_failed) {
         Serial.print(F("BLERP: connect failed rc="));
         Serial.println(conn_fail_reason);
-        cleanupClient();
+        connect_pending = false;
         if (per_device_retry()) {
-          // Selected device may use a random address; retry once.
-          retryAsRandom();
-          state_start_ms = currentTime;
+          beginCleanup(true);
           break;
         }
         marauder::BlerpProbeFacts facts;
@@ -259,11 +272,8 @@ void BlerpChecker::Loop(uint32_t currentTime) {
         concludeProbe(facts);
       } else if (currentTime - state_start_ms > BLERP_CONNECT_TIMEOUT_MS) {
         Serial.println(F("BLERP: connect timeout"));
-        client->disconnect();
-        cleanupClient();
         if (per_device_retry()) {
-          retryAsRandom();
-          state_start_ms = currentTime;
+          beginCleanup(true);
           break;
         }
         marauder::BlerpProbeFacts facts;
@@ -300,6 +310,53 @@ void BlerpChecker::Loop(uint32_t currentTime) {
       break;
     }
 
+    case BlerpState::CLEANING: {
+      // A pending async connection has no connection handle. disconnect()
+      // cannot cancel it, and deleting its client leaves NimBLE with a
+      // callback pointing at freed memory. Wait for the cancellation event.
+      if (client != nullptr) {
+        if (connect_pending && !conn_ok && !conn_failed && !disconnected) {
+          if (!cleanup_command_sent) {
+            if (!client->cancelConnect())
+              Serial.println(F("BLERP: connect cancellation request failed"));
+            cleanup_command_sent = true;
+          }
+        } else {
+          // A connection can complete while cancellation is being sent.
+          // In that case the next command must terminate the new link.
+          if (connect_pending && conn_ok && client->isConnected())
+            cleanup_command_sent = false;
+          connect_pending = false;
+          if (client->isConnected() && !disconnected) {
+            if (!cleanup_command_sent) {
+              if (!client->disconnect())
+                Serial.println(F("BLERP: disconnect request failed"));
+              cleanup_command_sent = true;
+            }
+          } else if (!client->isConnected()) {
+            cleanupClient();
+          }
+        }
+      }
+
+      if (client == nullptr) {
+        if (cleanup_retry) {
+          retryAsRandom();
+          state = BlerpState::CONNECTING;
+        } else {
+          state = BlerpState::GAP;
+        }
+        state_start_ms = currentTime;
+      } else if (currentTime - state_start_ms > BLERP_CONNECT_TIMEOUT_MS + 2000) {
+        Serial.println(F("BLERP: client cleanup timed out; stopping sweep"));
+        #ifdef HAS_SCREEN
+          drawActivity("BLE cleanup stalled");
+        #endif
+        state = BlerpState::DONE;
+      }
+      break;
+    }
+
     case BlerpState::GAP: {
       if (currentTime - state_start_ms >= BLERP_TARGET_GAP_MS)
         advanceTarget(currentTime);
@@ -314,10 +371,23 @@ void BlerpChecker::Loop(uint32_t currentTime) {
 }
 
 void BlerpChecker::Stop() {
-  if (state == BlerpState::IDLE)
+  if (state == BlerpState::IDLE && client == nullptr)
     return;
 
-  cleanupClient();
+  if (client != nullptr) {
+    if (state != BlerpState::CLEANING)
+      beginCleanup(false);
+    const uint32_t wait_start = millis();
+    while (client != nullptr && millis() - wait_start < BLERP_CONNECT_TIMEOUT_MS + 2000) {
+      Loop(millis());
+      delay(10);
+    }
+    if (client != nullptr) {
+      Serial.println(F("BLERP: client still active after stop"));
+      state = BlerpState::DONE;
+      return;
+    }
+  }
   NimBLEScan* p_scan = NimBLEDevice::getScan();
   if (p_scan != nullptr && p_scan->isScanning())
     p_scan->stop();
@@ -372,9 +442,21 @@ bool BlerpChecker::readSecurityState(ble_gap_conn_desc* desc) {
 
 void BlerpChecker::cleanupClient() {
   if (client != nullptr) {
-    NimBLEDevice::deleteClient(client);
-    client = nullptr;
+    if (NimBLEDevice::deleteClient(client))
+      client = nullptr;
+    else
+      Serial.println(F("BLERP: client deletion failed"));
   }
+}
+
+void BlerpChecker::beginCleanup(bool retry) {
+  cleanup_retry = retry;
+  cleanup_command_sent = false;
+  state = BlerpState::CLEANING;
+  state_start_ms = millis();
+  #ifdef HAS_SCREEN
+    drawActivity("Closing connection");
+  #endif
 }
 
 void BlerpChecker::resetProbeFlags() {
@@ -421,46 +503,31 @@ void BlerpChecker::concludeProbe(const marauder::BlerpProbeFacts& facts) {
   Serial.print(conclusion.reason.c_str());
   Serial.println(F("\""));
 
+  setSavedResult(conclusion.verdict);
+  if (conclusion.verdict == marauder::BlerpVerdict::RED ||
+      conclusion.verdict == marauder::BlerpVerdict::AMBER)
+    addFinding(target, conclusion.verdict);
   #ifdef HAS_SCREEN
-    // Color macro must be the first character of the line (see
-    // Display::processAndPrintString).
-    String verdict_line;
-    switch (conclusion.verdict) {
-      case marauder::BlerpVerdict::RED:
-        verdict_line = RED_KEY "  RED: ";
-        break;
-      case marauder::BlerpVerdict::AMBER:
-        verdict_line = MAGENTA_KEY "  AMBER: ";
-        break;
-      case marauder::BlerpVerdict::GREEN:
-        verdict_line = GREEN_KEY "  GREEN: ";
-        break;
-      default:
-        verdict_line = WHITE_KEY "  SKIP: ";
-        break;
-    }
-    verdict_line += conclusion.reason.c_str();
-    streamLine(verdict_line);
+    drawFindings();
+    drawFooter();
   #endif
 
-  if (facts.connected && !disconnected)
-    client->disconnect();
-  cleanupClient();
-
-  state = BlerpState::GAP;
-  state_start_ms = millis();
+  beginCleanup(false);
 }
 
 void BlerpChecker::advanceTarget(uint32_t currentTime) {
   target_index++;
   if (target_index >= target_count) {
-    printSummary();
     state = BlerpState::DONE;
+    printSummary();
   } else {
     if (sweep_saved_run)
       loadSavedTarget(target_index);
     state = BlerpState::CONNECTING;
     state_start_ms = currentTime;
+    #ifdef HAS_SCREEN
+      drawActivity("Connecting");
+    #endif
   }
 }
 
@@ -475,10 +542,8 @@ void BlerpChecker::printSummary() {
   Serial.println((int)skip_count);
 
   #ifdef HAS_SCREEN
-    streamLine(WHITE_KEY "Done  R:" + String((int)red_count) +
-                 " A:" + String((int)amber_count) +
-                 " G:" + String((int)green_count) +
-                 " S:" + String((int)skip_count));
+    drawActivity("Sweep complete");
+    drawFooter();
   #endif
 }
 
@@ -517,14 +582,200 @@ void BlerpChecker::retryAsRandom() {
   sel.type = BLE_ADDR_RANDOM;
   memcpy(sel.val, cur_native_mac, sizeof(sel.val));
   targets[0].address = NimBLEAddress(sel);
-  streamLine("  retrying as random address");
+  #ifdef HAS_SCREEN
+    drawActivity("Retry random address");
+  #endif
   resetProbeFlags();
 }
 
-void BlerpChecker::streamLine(const String& text) {
-  #ifdef HAS_SCREEN
-    display_obj.queueLine(text);
-  #endif
+void BlerpChecker::setSavedResult(marauder::BlerpVerdict verdict) {
+  if (ble_devices == nullptr || target_count == 0)
+    return;
+  const uint8_t* mac = targets[active_slot()].address.getBase()->val;
+  for (int i = 0; i < ble_devices->size(); ++i) {
+    BleDevice saved = ble_devices->get(i);
+    if (memcmp(saved.mac, mac, sizeof(saved.mac)) != 0)
+      continue;
+    saved.blerp_level = marauder::blerpRiskLevel(verdict);
+    ble_devices->set(i, saved);
+  }
 }
+
+void BlerpChecker::addFinding(const BlerpTarget& target,
+                              marauder::BlerpVerdict verdict) {
+  if (finding_count == BLERP_FINDING_CAPACITY) {
+    for (uint8_t i = 1; i < BLERP_FINDING_CAPACITY; ++i)
+      findings[i - 1] = findings[i];
+  } else {
+    ++finding_count;
+  }
+  BlerpFinding& finding = findings[finding_count - 1];
+  target.name.toCharArray(finding.name, sizeof(finding.name));
+  blerpMacString(target.address).toCharArray(finding.mac,
+                                              sizeof(finding.mac));
+  finding.verdict = verdict;
+}
+
+#ifdef HAS_SCREEN
+void BlerpChecker::drawScreen() {
+  TFT_eSPI& tft = display_obj.tft;
+  #ifdef HAS_ILI9341
+    const bool touch_exit = true;
+  #else
+    const bool touch_exit = false;
+  #endif
+  ui_layout = marauder::blerpUiLayout(tft.width(), tft.height(),
+                                      STATUS_BAR_WIDTH, touch_exit,
+                                      BLERP_FINDING_CAPACITY);
+
+  // The status bar owns rows above STATUS_BAR_WIDTH. The ordinary scrolling
+  // renderer must not replay old lines across this fixed layout.
+  if (display_obj.display_buffer != nullptr)
+    display_obj.display_buffer->clear();
+  #ifdef SCREEN_BUFFER
+    if (display_obj.screen_buffer != nullptr)
+      display_obj.screen_buffer->clear();
+  #endif
+  tft.setFreeFont(NULL);
+  tft.setTextSize(1);
+  tft.setTextWrap(false);
+  tft.setTextDatum(TL_DATUM);
+  tft.fillRect(0, ui_layout.header_y, ui_layout.width,
+               ui_layout.height - ui_layout.header_y, TFT_BLACK);
+  tft.fillRect(0, ui_layout.header_y, ui_layout.width,
+               ui_layout.header_h, title_color);
+  tft.setTextColor(TFT_BLACK, title_color);
+  tft.drawString(ui_layout.width < 180 ? "BLERP" : "BLERP CHECK",
+                 6, ui_layout.header_y,
+                 ui_layout.width < 180 || ui_layout.header_h < 16 ? 1 : 2);
+  if (ui_layout.touch_exit)
+    display_obj.touchToExit();
+  drawFindings();
+  drawFooter();
+}
+
+void BlerpChecker::drawActivity(const char* phase) {
+  TFT_eSPI& tft = display_obj.tft;
+  tft.setFreeFont(NULL);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  const bool tiny = ui_layout.height < 100;
+  const bool roomy = ui_layout.height >= 200;
+  const uint16_t panel = 0x18C3;  // dark slate, distinct from the list
+  tft.fillRect(0, ui_layout.activity_y, ui_layout.width,
+               ui_layout.activity_h, panel);
+
+  if (target_count > 0 && state != BlerpState::SCANNING &&
+      state != BlerpState::DONE) {
+    const BlerpTarget& target = targets[active_slot()];
+    const uint8_t name_font = ui_layout.width >= 180 && !tiny ? 2 : 1;
+    String name = target.name.length() ? target.name : String("Unnamed device");
+    tft.setTextColor(TFT_WHITE, panel);
+    tft.drawString(blerpFitText(tft, name, ui_layout.width - 12, name_font),
+                   6, ui_layout.activity_y + (tiny ? 1 : 4), name_font);
+
+    const String mac = blerpMacString(target.address);
+    uint8_t mac_font = ui_layout.width >= 180 && !tiny ? 2 : 1;
+    if (tft.textWidth(mac, mac_font) > ui_layout.width - 12)
+      mac_font = 1;
+    tft.setTextColor(TFT_CYAN, panel);
+    tft.drawString(mac, 6,
+                   ui_layout.activity_y + (tiny ? 10 : (roomy ? 29 : 20)),
+                   mac_font);
+
+    const String progress = String((int)(target_index + 1)) + "/" +
+                            String((int)target_count);
+    const uint8_t progress_font = ui_layout.width < 180 ? 1 : 2;
+    const int16_t progress_w = tft.textWidth(progress, progress_font) + 10;
+    tft.fillRect(ui_layout.width - progress_w, ui_layout.header_y, progress_w,
+                 ui_layout.header_h, title_color);
+    tft.setTextColor(TFT_BLACK, title_color);
+    tft.drawRightString(progress, ui_layout.width - 5, ui_layout.header_y,
+                        progress_font);
+  } else {
+    tft.setTextColor(TFT_WHITE, panel);
+    const String activity = state == BlerpState::DONE ? "Sweep finished" :
+                            target_count == 0 ? "Finding BLE devices" :
+                                                "Preparing targets";
+    tft.drawString(blerpFitText(tft, activity, ui_layout.width - 12, 1),
+                   6, ui_layout.activity_y + (tiny ? 1 : 4), 1);
+  }
+
+  const int16_t phase_y = ui_layout.activity_y + ui_layout.activity_h -
+                          (tiny ? 9 : (roomy ? 22 : 13));
+  tft.setTextColor(TFT_YELLOW, panel);
+  tft.drawString(blerpFitText(tft, String(phase), ui_layout.width - 12,
+                              tiny || !roomy ? 1 : 2),
+                 6, phase_y, tiny || !roomy ? 1 : 2);
+}
+
+void BlerpChecker::drawFindings() {
+  TFT_eSPI& tft = display_obj.tft;
+  tft.setFreeFont(NULL);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  if (ui_layout.findings_h > 0) {
+    tft.fillRect(0, ui_layout.findings_y, ui_layout.width,
+                 ui_layout.findings_h, 0x3186);
+    tft.setTextColor(TFT_WHITE, 0x3186);
+    tft.drawString(ui_layout.width < 180 ? "FINDINGS" :
+                   "RED / AMBER FINDINGS", 6, ui_layout.findings_y + 2, 1);
+    tft.drawRightString(String((int)red_count + (int)amber_count),
+                        ui_layout.width - 6, ui_layout.findings_y + 2, 1);
+  }
+  tft.fillRect(0, ui_layout.list_y, ui_layout.width,
+               ui_layout.list_bottom - ui_layout.list_y, TFT_BLACK);
+  if (finding_count == 0) {
+    if (ui_layout.visible_rows > 0) {
+      tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+      tft.drawString(ui_layout.width < 180 ? "No findings yet" :
+                     "No RED / AMBER results yet", 6,
+                     ui_layout.list_y + 4, 1);
+    }
+    return;
+  }
+
+  const uint8_t shown = finding_count < ui_layout.visible_rows
+                            ? finding_count : ui_layout.visible_rows;
+  const uint8_t first = finding_count - shown;
+  for (uint8_t row = 0; row < shown; ++row) {
+    const BlerpFinding& finding = findings[first + row];
+    const int16_t y = ui_layout.list_y + row * ui_layout.row_h;
+    const uint16_t bg = (row & 1) ? 0x1082 : 0x0861;
+    const bool red = finding.verdict == marauder::BlerpVerdict::RED;
+    tft.fillRect(0, y, ui_layout.width, ui_layout.row_h, bg);
+    tft.setTextColor(red ? TFT_RED : TFT_YELLOW, bg);
+    tft.drawString(red ? "RED" : "AMBER", 6, y + 2, 1);
+    tft.setTextColor(TFT_WHITE, bg);
+    if (ui_layout.height < 100) {
+      tft.drawString(finding.mac + 9, 48, y + 2, 1);
+      continue;
+    }
+    tft.drawString(blerpFitText(tft, String(finding.name),
+                                ui_layout.width - 56, 1),
+                   48, y + 2, 1);
+    tft.setTextColor(TFT_CYAN, bg);
+    tft.drawString(finding.mac, ui_layout.width < 180 ? 6 : 48,
+                   y + (ui_layout.row_h >= 30 ? 16 : 13), 1);
+  }
+}
+
+void BlerpChecker::drawFooter() {
+  TFT_eSPI& tft = display_obj.tft;
+  tft.setFreeFont(NULL);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  tft.fillRect(0, ui_layout.footer_y, ui_layout.width,
+               ui_layout.height - ui_layout.footer_y, 0x3186);
+  tft.setTextColor(TFT_WHITE, 0x3186);
+  String counts = "R:" + String((int)red_count) +
+                  "  A:" + String((int)amber_count);
+  if (ui_layout.width >= 180)
+    counts += "  G:" + String((int)green_count) +
+              "  S:" + String((int)skip_count);
+  tft.drawString(counts, 6, ui_layout.footer_y +
+                 (ui_layout.height >= 200 ? 3 : 1), 1);
+}
+#endif
 
 #endif  // HAS_BT

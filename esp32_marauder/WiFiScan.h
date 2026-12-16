@@ -10,6 +10,7 @@
 #include "RemoteIdDecoder.h"
 #include "WigleFormat.h"
 #include "BeaconFrame.h"
+#include "BlerpVerdict.h"
 
 #include <ArduinoJson.h>
 #include <algorithm>
@@ -381,6 +382,7 @@ struct BleDevice {
   int      rssi     = -128;
   uint32_t last_seen_ms = 0;
   bool     is_ibeacon = false;
+  marauder::BlerpRiskLevel blerp_level = marauder::BlerpRiskLevel::UNTESTED;
   marauder::IBeaconPayload ibeacon;
 };
 
