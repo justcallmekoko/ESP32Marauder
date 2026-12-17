@@ -7007,6 +7007,12 @@ void WiFiScan::RunSAEScan(uint8_t scan_mode, uint16_t color) {
       display_obj.tft.drawCentreString(is_guzzler ? F("Cookie Guzzler") : F("SAE Commit"),SCREEN_WIDTH / 2,16,2);
     #endif
     this->prepareScanStage(TFT_GREEN, TFT_BLACK);
+    if (is_guzzler) {
+      // Same touch "-" / "+" / Exit buttons as the beacon/packet-monitor
+      // views; here "-" and "+" step the TX rate instead of the channel.
+      display_obj.tftDrawChannelScaleButtons(set_channel, false);
+      display_obj.tftDrawExitScaleButtons(false);
+    }
   #endif
 
   if ((scan_mode == WIFI_ATTACK_SAE_COMMIT) || is_guzzler)
@@ -7027,6 +7033,9 @@ void WiFiScan::RunSAEScan(uint8_t scan_mode, uint16_t color) {
     this->data_frames = 0;
     this->mgmt_frames = 0;
     this->guz_last_serial_ms = 0;
+    this->guz_prev_total_tx = 0;
+    this->guz_measured_rate = 0;
+    this->guz_rate = CookieGuzzler::clamp_rate(this->guz_rate);
   }
 
   if ((scan_mode != WIFI_ATTACK_SAE_COMMIT) && !is_guzzler)
@@ -8812,6 +8821,27 @@ void WiFiScan::saeAttackLoop(uint32_t currentTime) {
 void WiFiScan::guzzlerAttackLoop(uint32_t currentTime) {
   extern LinkedList<AccessPoint>* access_points;
 
+  #if defined(HAS_ILI9341) || (defined(MARAUDER_MINI_V3) && !defined(DUAL_MINI_C5)) || \
+      defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV)
+    // Touch buttons drawn by RunSAEScan (same widgets as the beacon /
+    // packet-monitor views): "-" and "+" step the TX rate by 5 commits/s
+    // (5..100), Exit ends the attack.
+    const int8_t guz_button = this->checkAnalyzerButtons(currentTime);
+    if (guz_button == CHAN_MINUS_INDEX) {
+      this->guz_rate = CookieGuzzler::step_rate(this->guz_rate, -1);
+      this->last_ui_update = 0; // repaint the rate readout on the next pass
+    }
+    else if (guz_button == CHAN_PLUS_INDEX) {
+      this->guz_rate = CookieGuzzler::step_rate(this->guz_rate, 1);
+      this->last_ui_update = 0;
+    }
+    else if (guz_button == EXIT_BUTTON_INDEX) {
+      this->StartScan(WIFI_SCAN_OFF);
+      this->orient_display = true;
+      return;
+    }
+  #endif
+
   bool any_selected = false;
   for (int i = 0; i < access_points->size(); i++) { // Find selected APs
     AccessPoint access_point = access_points->get(i);
@@ -8821,11 +8851,18 @@ void WiFiScan::guzzlerAttackLoop(uint32_t currentTime) {
     if (this->set_channel != access_point.channel) // Set channel to AP's channel
       this->changeChannel(access_point.channel);
 
-    if (currentTime - access_point.guz_last_ms >= CookieGuzzler::BURST_INTERVAL_MS) {
-      // Aggressive burst: TX_PER_TICK commits per interval, each with fresh
-      // crypto so every frame is a new SAE instance to the AP. delay(1)
-      // between frames yields to the sniffer queue and the idle task.
-      for (uint8_t n = 0; n < CookieGuzzler::TX_PER_TICK; n++) {
+    // Pacing from the touch-adjustable rate: one commit every
+    // 1000/guz_rate ms per target, with catch-up capped at TX_PER_TICK
+    // per loop pass so a stalled main loop cannot spiral.
+    const uint16_t interval_ms = CookieGuzzler::rate_to_interval_ms(this->guz_rate);
+    if (currentTime - access_point.guz_last_ms >= interval_ms) {
+      if (currentTime - access_point.guz_last_ms >
+          (uint32_t)interval_ms * CookieGuzzler::TX_PER_TICK * 2)
+        access_point.guz_last_ms = currentTime; // resync after a long stall
+
+      uint8_t sent = 0;
+      while (currentTime - access_point.guz_last_ms >= interval_ms &&
+             sent < CookieGuzzler::TX_PER_TICK) {
         bool mac_unset = true;
         for (int b = 0; b < 6; b++)
           if (access_point.guz_src[b]) { mac_unset = false; break; }
@@ -8843,19 +8880,22 @@ void WiFiScan::guzzlerAttackLoop(uint32_t currentTime) {
           access_point.guz_tx++;
 
         access_point.guz_burst++;
-        delay(1);
+        access_point.guz_last_ms += interval_ms;
+        sent++;
+        delay(1); // yield between injections so touch/sniffer stay responsive
       }
-      access_point.guz_last_ms = currentTime;
       access_points->set(i, access_point);
     }
   }
 
-  // Serial audit log: one line per target per second
+  // Serial audit log: one line per target per second + measured aggregate TX
   if (currentTime - this->guz_last_serial_ms >= CookieGuzzler::UI_INTERVAL_MS) {
     this->guz_last_serial_ms = currentTime;
+    uint32_t serial_total_tx = 0;
     for (int i = 0; i < access_points->size(); i++) {
       const AccessPoint access_point = access_points->get(i);
       if (!access_point.selected) continue;
+      serial_total_tx += access_point.guz_tx;
       char stats[48];
       CookieGuzzler::format_stats(stats, sizeof(stats), access_point.guz_tx, access_point.guz_rx);
       const char* level = "LOW";
@@ -8866,6 +8906,10 @@ void WiFiScan::guzzlerAttackLoop(uint32_t currentTime) {
       }
       Serial.println("GUZZLER " + access_point.essid + " " + String(stats) + " " + level);
     }
+    this->guz_measured_rate = (uint16_t)(serial_total_tx - this->guz_prev_total_tx);
+    this->guz_prev_total_tx = serial_total_tx;
+    Serial.println("GUZZLER-RATE set:" + String(this->guz_rate) + "/s actual:" +
+                   String(this->guz_measured_rate) + "/s");
   }
 
   #ifdef HAS_SCREEN
@@ -8884,6 +8928,16 @@ void WiFiScan::guzzlerAttackLoop(uint32_t currentTime) {
       #else
         display_obj.tft.setCursor(0, (STATUS_BAR_WIDTH * 2) + CHAR_WIDTH + EXT_BUTTON_WIDTH);
         display_obj.tft.setTextSize(1);
+      #endif
+
+      // Rate readout: SET = touch-adjusted target (per target), ACT = measured
+      // aggregate commits/s actually injected over the last second.
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+      display_obj.tft.println("RATE SET " + (String)this->guz_rate + "/s ACT " +
+                              (String)this->guz_measured_rate + "/s");
+      #ifndef HAS_MINI_SCREEN
+        display_obj.tft.setTextSize(2);
       #endif
 
       if (!any_selected) {

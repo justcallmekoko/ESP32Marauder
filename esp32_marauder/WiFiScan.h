@@ -523,6 +523,11 @@ class WiFiScan
     marauder::GpsTrackerStats gps_tracker_stats;
     uint32_t last_ui_update = 0;
     uint32_t guz_last_serial_ms = 0;
+    // Touch-adjustable Cookie Guzzler TX rate (commits/s per target).
+    // Always a RATE_STEP multiple; see CookieGuzzler::clamp_rate().
+    uint8_t guz_rate = 10;
+    uint32_t guz_prev_total_tx = 0;
+    uint16_t guz_measured_rate = 0;
     uint32_t last_sour_apple_update = 0;
     uint32_t last_ibeacon_ui_update = 0;
     bool run_setup = true;

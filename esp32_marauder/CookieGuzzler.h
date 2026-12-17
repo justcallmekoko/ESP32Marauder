@@ -24,13 +24,28 @@ namespace CookieGuzzler {
 static const uint8_t DEFAULT_BURST_LEN = 10;
 
 // Commits injected back-to-back (1 ms apart) each time the burst interval
-// elapses. 10 per 100 ms tick == ~100 commits/s per target: enough to outrun
-// the AP's SAE confirm-timeout drain on cheap APs while one P-256 scalar
-// mult per frame keeps our own CPU the rate limiter.
+// elapses. Also the per-loop-iteration catch-up cap so a stalled main loop
+// cannot spiral. One P-256 scalar mult per frame keeps our own CPU the
+// practical rate ceiling.
 static const uint8_t TX_PER_TICK = 10;
 
-// Minimum gap between bursts to the same target (ms). Gives the AP room to
-// run its retransmission cycle between our injections.
+// Touch-adjustable TX rate (commits/s per target): 5..100 in steps of 5.
+static const uint8_t MIN_TX_RATE = 5;
+static const uint8_t MAX_TX_RATE = 100;
+static const uint8_t RATE_STEP = 5;
+
+// Clamp a TX rate into [MIN_TX_RATE, MAX_TX_RATE] snapped to RATE_STEP.
+uint8_t clamp_rate(uint8_t rate);
+
+// current +/- RATE_STEP (dir < 0 decreases), clamped + snapped.
+uint8_t step_rate(uint8_t current, int8_t dir);
+
+// Milliseconds between commits for a rate (rate 5 -> 200 ms, 100 -> 10 ms).
+uint16_t rate_to_interval_ms(uint8_t rate);
+
+// Minimum gap between bursts to the same target (ms). Historical fixed
+// cadence; per-target pacing now derives from the adjustable TX rate via
+// rate_to_interval_ms().
 static const uint16_t BURST_INTERVAL_MS = 100;
 
 // Redraw / serial-report cadence (ms).

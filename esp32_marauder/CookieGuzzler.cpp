@@ -29,6 +29,27 @@ bool burst_exhausted(uint8_t sent, uint8_t burst_len) {
   return sent >= limit;
 }
 
+uint8_t clamp_rate(uint8_t rate) {
+  if (rate < MIN_TX_RATE)
+    return MIN_TX_RATE;
+  if (rate > MAX_TX_RATE)
+    return MAX_TX_RATE;
+  return (uint8_t)(rate - (rate % RATE_STEP));
+}
+
+uint8_t step_rate(uint8_t current, int8_t dir) {
+  int16_t next = (int16_t)clamp_rate(current) + (dir < 0 ? -(int16_t)RATE_STEP : (int16_t)RATE_STEP);
+  if (next < (int16_t)MIN_TX_RATE)
+    next = MIN_TX_RATE;
+  if (next > (int16_t)MAX_TX_RATE)
+    next = MAX_TX_RATE;
+  return clamp_rate((uint8_t)next);
+}
+
+uint16_t rate_to_interval_ms(uint8_t rate) {
+  return (uint16_t)(1000 / clamp_rate(rate));
+}
+
 void format_stats(char* buf, size_t n, uint32_t tx, uint32_t rx) {
   if (buf == NULL || n == 0)
     return;

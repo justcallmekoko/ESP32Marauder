@@ -46,6 +46,31 @@ void test_burst_exhausted_rotates_after_limit() {
   TEST_ASSERT_TRUE(burst_exhausted(DEFAULT_BURST_LEN, 0));
 }
 
+void test_rate_clamp_and_step() {
+  // Bounds + snap to RATE_STEP multiples
+  TEST_ASSERT_EQUAL_UINT8(MIN_TX_RATE, clamp_rate(0));
+  TEST_ASSERT_EQUAL_UINT8(MIN_TX_RATE, clamp_rate(7));
+  TEST_ASSERT_EQUAL_UINT8(35, clamp_rate(37));
+  TEST_ASSERT_EQUAL_UINT8(MAX_TX_RATE, clamp_rate(100));
+  TEST_ASSERT_EQUAL_UINT8(MAX_TX_RATE, clamp_rate(255));
+
+  // Full 5 -> 100 walk saturates at both ends
+  uint8_t rate = MIN_TX_RATE;
+  for (int i = 0; i < 30; i++) rate = step_rate(rate, 1);
+  TEST_ASSERT_EQUAL_UINT8(MAX_TX_RATE, rate);
+  for (int i = 0; i < 30; i++) rate = step_rate(rate, -1);
+  TEST_ASSERT_EQUAL_UINT8(MIN_TX_RATE, rate);
+  TEST_ASSERT_EQUAL_UINT8(10, step_rate(5, 1));
+  TEST_ASSERT_EQUAL_UINT8(5, step_rate(10, -1));
+
+  // Pacing derived from rate
+  TEST_ASSERT_EQUAL_UINT16(200, rate_to_interval_ms(5));
+  TEST_ASSERT_EQUAL_UINT16(100, rate_to_interval_ms(10));
+  TEST_ASSERT_EQUAL_UINT16(28, rate_to_interval_ms(35));
+  TEST_ASSERT_EQUAL_UINT16(10, rate_to_interval_ms(100));
+  TEST_ASSERT_EQUAL_UINT16(200, rate_to_interval_ms(0));
+}
+
 void test_format_stats_display_string() {
   char buf[64];
   format_stats(buf, sizeof(buf), 128, 896);
@@ -77,6 +102,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_amp_level_thresholds);
   RUN_TEST(test_amplification_x10_matches_float_and_saturates);
   RUN_TEST(test_burst_exhausted_rotates_after_limit);
+  RUN_TEST(test_rate_clamp_and_step);
   RUN_TEST(test_format_stats_display_string);
   RUN_TEST(test_format_stats_truncation_safe);
   return UNITY_END();
