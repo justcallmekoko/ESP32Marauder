@@ -11,6 +11,7 @@
 #include "WigleFormat.h"
 #include "BeaconFrame.h"
 #include "BlerpVerdict.h"
+#include "Doppelganger.h"
 
 #include <ArduinoJson.h>
 #include <algorithm>
@@ -186,6 +187,20 @@
 #define WIFI_SCAN_CSI_MOTION 89
 #define BT_ATTACK_BLERP_CHECK 90
 #define WIFI_ATTACK_COOKIE_GUZZLER 91
+#define WIFI_ATTACK_DOPPELGANGER 92
+
+// Doppelganger PoC: per-victim competing-SAE session (see Doppelganger.h for
+// the verdict state machine). Built once at scan start from the selected
+// AP/station targets.
+#define MAX_DOPPEL_TARGETS 8
+struct DoppelTarget {
+  uint8_t victim[6];
+  uint8_t bssid[6];
+  char essid[21];
+  uint8_t channel;
+  uint32_t last_tx_ms;
+  Doppelganger::Session sess;
+};
 
 #define WIFI_ATTACK_FUNNY_BEACON 99 
 
@@ -503,6 +518,13 @@ class WiFiScan
     #endif
 
     bool wsl_bypass_enabled = false;
+
+    // Doppelganger PoC state (mode WIFI_ATTACK_DOPPELGANGER)
+    DoppelTarget doppel_targets[MAX_DOPPEL_TARGETS];
+    uint8_t doppel_target_count = 0;
+    uint32_t doppel_last_serial_ms = 0;
+    uint8_t doppel_act_bssid[6] = {0};    // which AP the cached ACT came from
+    bool doppel_act_valid = false;
 
     bool scan_complete = false;
 
@@ -915,6 +937,10 @@ class WiFiScan
     void RunEapolScan(uint8_t scan_mode, uint16_t color);
     void RunProbeScan(uint8_t scan_mode, uint16_t color);
     void RunSAEScan(uint8_t scan_mode, uint16_t color);
+    void RunDoppelScan(uint8_t scan_mode, uint16_t color);
+    void doppelAttackLoop(uint32_t currentTime);
+    void doppelRx(const uint8_t* frame, size_t len, const uint8_t* src_addr,
+                  const uint8_t* dst_addr, uint8_t type);
     void RunPacketMonitor(uint8_t scan_mode, uint16_t color);
     void RunBluetoothScan(uint8_t scan_mode, uint16_t color);
     void RunSourApple(uint8_t scan_mode, uint16_t color);

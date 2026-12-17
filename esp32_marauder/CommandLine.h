@@ -113,6 +113,7 @@ const char PROGMEM ATTACK_TYPE_BM[] = "badmsg";
 const char PROGMEM ATTACK_TYPE_S[] = "sleep";
 const char PROGMEM ATTACK_TYPE_SAE[] = "sae";
 const char PROGMEM ATTACK_TYPE_GUZZLER[] = "guzzler";
+const char PROGMEM ATTACK_TYPE_DOPPEL[] = "doppel";
 const char PROGMEM ATTACK_TYPE_CSA[] = "csa";
 const char PROGMEM ATTACK_TYPE_QUIET[] = "quiet";
 
@@ -192,7 +193,7 @@ const char PROGMEM HELP_REMOTE_ID_CMD[] = "remoteid <scan/list/track/clear> [ind
 const char PROGMEM HELP_CSI_MOTION_CMD[] = "csimotion start <AP index>/recalibrate/status (stop with stopscan)";
 
 // WiFi attack
-const char PROGMEM HELP_ATTACK_CMD[] = "attack -t <quiet/csa/sae/guzzler/beacon [-l/-r/-a]/deauth [-c]/[-s <src mac>] [-d <dst mac>]/probe/rickroll/badmsg [-c]/sleep [-c]>";
+const char PROGMEM HELP_ATTACK_CMD[] = "attack -t <quiet/csa/sae/guzzler/doppel/beacon [-l/-r/-a]/deauth [-c]/[-s <src mac>] [-d <dst mac>]/probe/rickroll/badmsg [-c]/sleep [-c]>";
 
 // WiFi Aux
 const char PROGMEM HELP_LIST_AP_CMD_A[] = "list -s";

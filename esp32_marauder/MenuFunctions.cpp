@@ -673,6 +673,7 @@ void MenuFunctions::main(uint32_t currentTime)
             (wifi_scan_obj.currentScanMode == WIFI_ATTACK_SLEEP_TARGETED) ||
             (wifi_scan_obj.currentScanMode == WIFI_ATTACK_SAE_COMMIT) ||
             (wifi_scan_obj.currentScanMode == WIFI_ATTACK_COOKIE_GUZZLER) ||
+            (wifi_scan_obj.currentScanMode == WIFI_ATTACK_DOPPELGANGER) ||
             (wifi_scan_obj.currentScanMode == WIFI_ATTACK_MIMIC) ||
 			      (wifi_scan_obj.currentScanMode == WIFI_ATTACK_FUNNY_BEACON) ||
             (wifi_scan_obj.currentScanMode == WIFI_ATTACK_RICK_ROLL) ||
@@ -754,6 +755,7 @@ void MenuFunctions::main(uint32_t currentTime)
         (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP_TARGETED) &&
         (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SAE_COMMIT) &&
         (wifi_scan_obj.currentScanMode != WIFI_ATTACK_COOKIE_GUZZLER) &&
+        (wifi_scan_obj.currentScanMode != WIFI_ATTACK_DOPPELGANGER) &&
         (wifi_scan_obj.currentScanMode != WIFI_ATTACK_MIMIC) &&
         (wifi_scan_obj.currentScanMode != WIFI_SCAN_PACKET_RATE) &&
         (wifi_scan_obj.currentScanMode != WIFI_SCAN_RAW_CAPTURE) &&
@@ -5460,6 +5462,10 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
       this->addNodes(menu, "Cookie Guzzler", TFTORANGE, EAPOL, [this]() {
         beginAttackPlan("Cookie Guzzler", WIFI_ATTACK_COOKIE_GUZZLER, TFT_ORANGE,
                         AttackTargetKind::ACCESS_POINTS);
+      });
+      this->addNodes(menu, "Doppelganger", TFTCYAN, EAPOL, [this]() {
+        beginAttackPlan("Doppelganger", WIFI_ATTACK_DOPPELGANGER, TFT_RED,
+                        AttackTargetKind::STATION_SCOPE);
       });
       this->addNodes(menu, "Channel Switch", TFTORANGE, BEACON_LIST, [this]() {
         beginAttackPlan("Channel Switch", WIFI_ATTACK_CSA, TFT_GREEN,
