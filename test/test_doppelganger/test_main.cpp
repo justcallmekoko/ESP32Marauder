@@ -43,8 +43,33 @@ void test_only_failures_never_claim_observing() {
   Session s = armed(0);
   apply_event(s, E_COMMIT_TX, 0);
   apply_event(s, E_AP_COMMIT_FAIL, 100);
-  TEST_ASSERT_EQUAL_UINT8(V_PROBING, s.verdict);
+  TEST_ASSERT_EQUAL_UINT8(V_REJECTED, s.verdict);
   TEST_ASSERT_EQUAL_UINT32(100, s.first_ap_ms);
+}
+
+void test_rejected_upgrades_on_later_accept_and_stays_rejected_on_refresh() {
+  Session s = armed(0);
+  apply_event(s, E_COMMIT_TX, 0);
+  apply_event(s, E_AP_COMMIT_FAIL, 100);
+  // REJECTED is non-terminal: a later accept upgrades to OBSERVING.
+  apply_event(s, E_AP_COMMIT_OK, 200);
+  TEST_ASSERT_EQUAL_UINT8(V_OBSERVING, s.verdict);
+
+  // A pure-refusal session stays REJECTED across refresh (and is distinct
+  // from the AP-silence NO_RESPONSE verdict).
+  Session s2 = armed(0);
+  apply_event(s2, E_COMMIT_TX, 0);
+  apply_event(s2, E_AP_COMMIT_FAIL, 100);
+  TEST_ASSERT_EQUAL_UINT8(V_REJECTED, refresh(s2, 60000));
+  TEST_ASSERT_EQUAL_UINT8(V_REJECTED, refresh(s2, 120000));
+  TEST_ASSERT_FALSE(s2.terminal);
+
+  // Fail after OBSERVING does not downgrade.
+  Session s3 = armed(0);
+  apply_event(s3, E_COMMIT_TX, 0);
+  apply_event(s3, E_AP_COMMIT_OK, 50);
+  apply_event(s3, E_AP_COMMIT_FAIL, 100);
+  TEST_ASSERT_EQUAL_UINT8(V_OBSERVING, s3.verdict);
 }
 
 void test_ap_accept_or_act_moves_to_observing() {
@@ -133,6 +158,7 @@ void test_verdict_strings_all_mapped() {
   TEST_ASSERT_EQUAL_STRING("PENDING", verdict_str(V_PENDING));
   TEST_ASSERT_EQUAL_STRING("PROBING", verdict_str(V_PROBING));
   TEST_ASSERT_EQUAL_STRING("NO RESPONSE", verdict_str(V_NO_RESPONSE));
+  TEST_ASSERT_EQUAL_STRING("REJECTED", verdict_str(V_REJECTED));
   TEST_ASSERT_EQUAL_STRING("OBSERVING", verdict_str(V_OBSERVING));
   TEST_ASSERT_EQUAL_STRING("VULNERABLE", verdict_str(V_VULNERABLE));
   TEST_ASSERT_EQUAL_STRING("SURVIVED", verdict_str(V_SURVIVED));
@@ -152,6 +178,7 @@ int main(int argc, char** argv) {
   RUN_TEST(test_first_commit_moves_to_probing);
   RUN_TEST(test_ap_silence_becomes_no_response);
   RUN_TEST(test_only_failures_never_claim_observing);
+  RUN_TEST(test_rejected_upgrades_on_later_accept_and_stays_rejected_on_refresh);
   RUN_TEST(test_ap_accept_or_act_moves_to_observing);
   RUN_TEST(test_disconnect_while_observing_is_vulnerable_and_sticky);
   RUN_TEST(test_disconnect_before_ap_accept_is_ignored);

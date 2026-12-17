@@ -25,6 +25,8 @@ enum Verdict : uint8_t {
   V_PENDING = 0,    // no commit sent yet
   V_PROBING,        // commits sent, no AP response yet
   V_NO_RESPONSE,    // AP never answered our commits
+  V_REJECTED,       // AP refused our commits outright (e.g. status 30): live
+                    // session defended; a later accept still upgrades to OBSERVING
   V_OBSERVING,      // AP accepted our competing instance; watching the victim
   V_VULNERABLE,     // victim lost service after the AP accepted our commit
   V_SURVIVED,       // victim stayed associated and active through observation

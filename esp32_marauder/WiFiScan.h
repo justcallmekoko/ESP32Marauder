@@ -199,6 +199,7 @@ struct DoppelTarget {
   char essid[21];
   uint8_t channel;
   uint32_t last_tx_ms;
+  uint16_t last_reject;
   Doppelganger::Session sess;
 };
 

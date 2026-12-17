@@ -28,19 +28,23 @@ void apply_event(Session& s, Event ev, uint32_t now_ms) {
       s.ap_ok++;
       if (s.first_ap_ms == 0) s.first_ap_ms = now_ms;
       if (!s.terminal && (s.verdict == V_PROBING || s.verdict == V_NO_RESPONSE ||
-                          s.verdict == V_PENDING))
+                          s.verdict == V_REJECTED || s.verdict == V_PENDING))
         s.verdict = V_OBSERVING;
       break;
     case E_AP_COMMIT_ACT:
       s.ap_act++;
       if (s.first_ap_ms == 0) s.first_ap_ms = now_ms;
       if (!s.terminal && (s.verdict == V_PROBING || s.verdict == V_NO_RESPONSE ||
-                          s.verdict == V_PENDING))
+                          s.verdict == V_REJECTED || s.verdict == V_PENDING))
         s.verdict = V_OBSERVING;
       break;
     case E_AP_COMMIT_FAIL:
       s.ap_fail++;
       if (s.first_ap_ms == 0) s.first_ap_ms = now_ms;
+      // A refusal is only the story while nothing has been accepted; OBSERVING
+      // (a real accept happened) keeps its own trajectory.
+      if (!s.terminal && (s.verdict == V_PROBING || s.verdict == V_NO_RESPONSE))
+        s.verdict = V_REJECTED;
       break;
     case E_VICTIM_ALIVE:
       s.had_activity = true;
@@ -97,6 +101,7 @@ const char* verdict_str(Verdict v) {
     case V_PENDING: return "PENDING";
     case V_PROBING: return "PROBING";
     case V_NO_RESPONSE: return "NO RESPONSE";
+    case V_REJECTED: return "REJECTED";
     case V_OBSERVING: return "OBSERVING";
     case V_VULNERABLE: return "VULNERABLE";
     case V_SURVIVED: return "SURVIVED";
