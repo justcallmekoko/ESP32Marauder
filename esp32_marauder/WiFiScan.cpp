@@ -3870,10 +3870,13 @@ void WiFiScan::setWiFiMode(wifi_mode_t mode, wifi_promiscuous_cb_t cb) {
   esp_wifi_set_promiscuous_rx_cb(cb);
 }
 
-void WiFiScan::prepareScanStage(uint16_t color_1, uint16_t color_2) {
+void WiFiScan::prepareScanStage(uint16_t color_1, uint16_t color_2, bool show_touch_banner) {
   #ifdef HAS_SCREEN
     #ifdef HAS_ILI9341
-      display_obj.touchToExit();
+      // Views with dedicated on-screen buttons (e.g. Cookie Guzzler) opt out
+      // of the "Touch to exit" banner since touching does NOT exit there.
+      if (show_touch_banner)
+        display_obj.touchToExit();
     #endif
     display_obj.tft.setTextColor(color_1, color_2);
     //display_obj.setupScrollArea(display_obj.TOP_FIXED_AREA_2, BOT_FIXED_AREA);
@@ -7006,7 +7009,9 @@ void WiFiScan::RunSAEScan(uint8_t scan_mode, uint16_t color) {
       display_obj.tft.fillRect(0,16,SCREEN_WIDTH,16, color);
       display_obj.tft.drawCentreString(is_guzzler ? F("Cookie Guzzler") : F("SAE Commit"),SCREEN_WIDTH / 2,16,2);
     #endif
-    this->prepareScanStage(TFT_GREEN, TFT_BLACK);
+    // Cookie Guzzler owns exit via its dedicated Exit button, so skip the
+    // "Touch to exit" banner for it (SAE Commit keeps the touch-to-exit bar).
+    this->prepareScanStage(TFT_GREEN, TFT_BLACK, !is_guzzler);
     if (is_guzzler) {
       // Same touch "-" / "+" / Exit buttons as the beacon/packet-monitor
       // views; here "-" and "+" step the TX rate instead of the channel.

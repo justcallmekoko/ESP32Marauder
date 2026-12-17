@@ -816,7 +816,7 @@ class WiFiScan
     bool throwThatShitInACircle();
     void displayTargetFilter();
     void displayTransmitRate();
-    void prepareScanStage(uint16_t color_1, uint16_t color_2);
+    void prepareScanStage(uint16_t color_1, uint16_t color_2, bool show_touch_banner = true);
     void setLEDMode(int mode);
     void setWiFiMode(wifi_mode_t mode, wifi_promiscuous_cb_t cb);
     void writeNetworkInfo();
