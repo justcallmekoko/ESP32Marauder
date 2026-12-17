@@ -799,7 +799,9 @@ extern "C" {
                   String serial;
 
                   // Final decision on marking as Flock Penguin battery
-                  if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char)))
+                  bool flock = wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial) || wifi_scan_obj.checkFlockOUI(mac_char);
+                  wifi_scan_obj.recordWardriveDevice(name.length() ? name : macToString(mac_char), advertisedDevice->getRSSI(), flock ? 2 : 1);
+                  if (flock)
                     wifi_scan_obj.flock_devices++;
                 }
               }
@@ -1537,7 +1539,9 @@ extern "C" {
                   String serial;
 
                   // Final decision on marking as Flock Penguin battery
-                  if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char))) {
+                  bool flock = wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial) || wifi_scan_obj.checkFlockOUI(mac_char);
+                  wifi_scan_obj.recordWardriveDevice(name.length() ? name : macToString(mac_char), advertisedDevice->getRSSI(), flock ? 2 : 1);
+                  if (flock) {
                     wifi_scan_obj.flock_devices++;
                   }
 
@@ -6398,6 +6402,9 @@ void WiFiScan::executeWarDrive() {
             this_bssid_raw[5]
           );
 
+          const uint16_t channel = WiFi.channel(i);
+          if (channel < 178 && this->wardrive_cycle_counts[channel] < UINT16_MAX)
+            this->wardrive_cycle_counts[channel]++;
           if (this->seen_mac(this_bssid_raw))
             continue;
 
@@ -6406,7 +6413,6 @@ void WiFiScan::executeWarDrive() {
           String ssid = WiFi.SSID(i);
           ssid.replace(",", "_");
 
-          const uint16_t channel = WiFi.channel(i);
           String wardrive_line =
             WiFi.BSSIDstr(i) + "," +
             ssid + "," +
@@ -6427,6 +6433,11 @@ void WiFiScan::executeWarDrive() {
           }
 
           this->beacon_frames++;
+          if (channel < 178) {
+            if (channel <= 14) this->wardrive_wifi_24++;
+            else this->wardrive_wifi_5++;
+          }
+          this->recordWardriveDevice(ssid.length() ? ssid : WiFi.BSSIDstr(i), WiFi.RSSI(i), 0);
         }
 
         WiFi.scanDelete();
@@ -6486,17 +6497,42 @@ void WiFiScan::executeWarDrive() {
       if (!this->ble_scanning) {
         // BLE just finished, or WiFi channel cycle completed without BLE support.
         // Start the next WiFi channel cycle.
-        if (this->wardrive_channel_index >= wardrive_channel_count)
+        if (this->wardrive_channel_index >= wardrive_channel_count) {
           this->wardrive_channel_index = 0;
+          memcpy(this->wardrive_display_counts, this->wardrive_cycle_counts,
+                 sizeof(this->wardrive_cycle_counts));
+          if (this->wardrive_calibration)
+            memcpy(this->wardrive_weight_counts, this->wardrive_cycle_counts,
+                   sizeof(this->wardrive_cycle_counts));
+          memset(this->wardrive_cycle_counts, 0, sizeof(this->wardrive_cycle_counts));
+          this->wardrive_cycles++;
+          this->wardrive_calibration = (this->wardrive_cycles % 5 == 0);
+        }
 
-        uint8_t scan_channel = wardrive_channels[this->wardrive_channel_index];
-        this->wardrive_channel_index++;
+        uint8_t scan_channel;
+        do {
+          scan_channel = wardrive_channels[this->wardrive_channel_index++];
+          if (!this->wardrive_calibration) break;
+          bool seen_earlier = false;
+          for (uint8_t i = 0; i + 1 < this->wardrive_channel_index; ++i)
+            if (wardrive_channels[i] == scan_channel) { seen_earlier = true; break; }
+          if (!seen_earlier) break;
+        } while (this->wardrive_channel_index < wardrive_channel_count);
 
+        // Every fifth pass uses a uniform dwell to refresh the popularity data.
+        // The cap keeps busy channels from starving the rest of the spectrum.
+        const uint16_t base_dwell =
         #ifdef HAS_DUAL_BAND
-          WiFi.scanNetworks(true, true, false, 80, scan_channel);
+          100;
         #else
-          WiFi.scanNetworks(true, true, false, 125, scan_channel);
+          125;
         #endif
+        uint16_t dwell = base_dwell;
+        if (!this->wardrive_calibration && scan_channel < 178) {
+          const uint16_t count = this->wardrive_weight_counts[scan_channel];
+          dwell += (count > 8 ? 8 : count) * 20;
+        }
+        WiFi.scanNetworks(true, true, false, dwell, scan_channel);
       }
     }
   #endif
@@ -6578,9 +6614,14 @@ void WiFiScan::drawWardriveGeofenceBadge() {
       label.remove(label.length() - 1);
 
     const uint16_t color = this->geofence_paused ? TFT_RED : TFT_GREEN;
-    display_obj.tft.fillRect(0, badge_y, SCREEN_WIDTH, badge_height, TFT_BLACK);
+    #if defined(HAS_FULL_SCREEN) && SCREEN_WIDTH >= 240 && SCREEN_HEIGHT >= 320
+      const uint16_t badge_background = display_obj.tft.color565(27, 32, 39);
+    #else
+      const uint16_t badge_background = TFT_BLACK;
+    #endif
+    display_obj.tft.fillRect(0, badge_y, SCREEN_WIDTH, badge_height, badge_background);
     display_obj.tft.drawRect(0, badge_y, SCREEN_WIDTH, badge_height, color);
-    display_obj.tft.setTextColor(color, TFT_BLACK);
+    display_obj.tft.setTextColor(color, badge_background);
     display_obj.tft.setCursor(3, badge_y + 2);
     display_obj.tft.print(label);
   #endif
@@ -6775,9 +6816,127 @@ void WiFiScan::displayAPStats() {
   #endif
 }
 
+void WiFiScan::recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind) {
+  // Keep only five strongest observations since the last screen refresh.
+  portENTER_CRITICAL(&wardrive_recent_mux);
+  for (uint8_t i = 0; i < 5; ++i) {
+    if (rssi > wardrive_recent[i].rssi) {
+      for (uint8_t j = 4; j > i; --j) wardrive_recent[j] = wardrive_recent[j - 1];
+      strncpy(wardrive_recent[i].name, name.c_str(), 22);
+      wardrive_recent[i].name[22] = '\0';
+      wardrive_recent[i].rssi = rssi;
+      wardrive_recent[i].kind = kind;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&wardrive_recent_mux);
+}
+
+static String wardriveCompactCount(uint32_t count) {
+  if (count < 1000) return String(count);
+  if (count < 1000000) return String(count / 1000) + "." + String((count % 1000) / 100) + "K";
+  return String(count / 1000000) + "." + String((count % 1000000) / 100000) + "M";
+}
+
 void WiFiScan::displayWardriveStats() {
   #ifdef HAS_SCREEN
     #ifdef HAS_GPS
+      #if defined(HAS_FULL_SCREEN) && SCREEN_WIDTH >= 240 && SCREEN_HEIGHT >= 320
+      auto& tft = display_obj.tft;
+      tft.fillRect(0, 33, SCREEN_WIDTH, SCREEN_HEIGHT - 83, TFT_BLACK);
+      const uint16_t panel = tft.color565(27, 32, 39);
+      tft.fillRoundRect(4, 35, SCREEN_WIDTH - 8, 57, 5, panel);
+      tft.fillRoundRect(4, 95, SCREEN_WIDTH - 8, 43, 5, panel);
+      tft.fillRoundRect(4, 141, SCREEN_WIDTH - 8, 80, 5, panel);
+      tft.fillRoundRect(4, 224, SCREEN_WIDTH - 8, 32, 5, panel);
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextDatum(TL_DATUM);
+      const int16_t right = SCREEN_WIDTH - 10;
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("TOTAL", 10, 39, 2);
+      tft.drawString("FLOCK", SCREEN_WIDTH * 3 / 5, 39, 2);
+      tft.setTextColor(TFT_YELLOW, panel);
+      String totalLabel = wardriveCompactCount(this->beacon_frames + this->bt_frames);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextSize(totalLabel.length() > 5 ? 1 : 2);
+      tft.drawString(totalLabel, 10, 55, 1);
+      tft.setTextColor(TFT_RED, panel);
+      String flockLabel = wardriveCompactCount(this->flock_devices);
+      tft.setTextSize(flockLabel.length() > 3 ? 1 : 2);
+      tft.drawString(flockLabel, SCREEN_WIDTH * 3 / 5, 55, 1);
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("2.4 GHz", 10, 96, 2);
+      tft.drawString("5 GHz", SCREEN_WIDTH / 3 + 8, 96, 2);
+      tft.drawString("BT", SCREEN_WIDTH * 2 / 3 + 8, 96, 2);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextColor(TFT_GREEN, panel);
+      String wifi24Label = wardriveCompactCount(this->wardrive_wifi_24);
+      String wifi5Label = wardriveCompactCount(this->wardrive_wifi_5);
+      tft.drawString(wifi24Label, 10, 113, 1);
+      tft.drawString(wifi5Label, SCREEN_WIDTH / 3 + 8, 113, 1);
+      tft.setTextColor(TFT_CYAN, panel);
+      String btLabel = wardriveCompactCount(this->bt_frames);
+      tft.drawString(btLabel, SCREEN_WIDTH * 2 / 3 + 8, 113, 1);
+      tft.setFreeFont(NULL);
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("LATEST SCAN", 10, 143, 2);
+      WardriveRecent recent[5];
+      portENTER_CRITICAL(&wardrive_recent_mux);
+      memcpy(recent, this->wardrive_recent, sizeof(recent));
+      for (uint8_t i = 0; i < 5; ++i) this->wardrive_recent[i].rssi = -127;
+      portEXIT_CRITICAL(&wardrive_recent_mux);
+      for (uint8_t i = 0; i < 5; ++i) {
+        const WardriveRecent& item = recent[i];
+        if (item.rssi == -127) continue;
+        uint16_t color = item.kind == 2 ? TFT_RED : (item.kind == 1 ? TFT_CYAN : TFT_GREEN);
+        int16_t y = 160 + 12 * i;
+        tft.drawRect(9, y, 10, 10, color);
+        tft.setTextColor(color, panel);
+        tft.drawString(item.kind == 2 ? "F" : (item.kind == 1 ? "B" : "W"), 11, y + 1, 1);
+        tft.setTextColor(TFT_WHITE, panel);
+        String name = screenIdentifier(String(item.name));
+        while (name.length() > 1 && tft.textWidth(name, 1) > SCREEN_WIDTH - 86)
+          name.remove(name.length() - 1);
+        tft.drawString(name, 23, y + 1, 1);
+        tft.setTextDatum(TR_DATUM);
+        tft.drawString(String(item.rssi), right, y + 1, 1);
+        tft.setTextDatum(TL_DATUM);
+      }
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("DISTRIBUTION GRAPH", 10, 229, 1);
+      tft.setTextDatum(TR_DATUM);
+      tft.drawString(this->wardrive_calibration ? "ANALYZING" : "WEIGHTS ON",
+                     SCREEN_WIDTH - 10, 229, 1);
+      tft.setTextDatum(TL_DATUM);
+      uint16_t peak = 1;
+      for (uint8_t c = 1; c < 178; ++c)
+        if (this->wardrive_display_counts[c] > peak) peak = this->wardrive_display_counts[c];
+      for (uint8_t c = 1; c <= 14; ++c) {
+        int16_t h = 12L * this->wardrive_display_counts[c] / peak;
+        tft.fillRect(10 + (c - 1) * (SCREEN_WIDTH - 20) / 40, 255 - h, 3, h, TFT_GREEN);
+      }
+      #ifdef HAS_DUAL_BAND
+      static const uint8_t channels5[] = {36,40,44,48,52,56,60,64,100,112,116,120,124,128,132,136,140,144,149,153,157,161,165,169,173,177};
+      for (uint8_t i = 0; i < sizeof(channels5); ++i) {
+        int16_t h = 12L * this->wardrive_display_counts[channels5[i]] / peak;
+        tft.fillRect(SCREEN_WIDTH / 2 + i * (SCREEN_WIDTH / 2 - 10) / sizeof(channels5), 255 - h, 2, h, TFT_CYAN);
+      }
+      #endif
+      #ifdef HAS_TOUCH
+      tft.fillRoundRect(4, SCREEN_HEIGHT - 49, SCREEN_WIDTH - 8, 45, 5, panel);
+      tft.drawRect(0, SCREEN_HEIGHT - 49, SCREEN_WIDTH, 49, TFT_MAGENTA);
+      tft.setTextColor(TFT_MAGENTA, panel);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextDatum(MC_DATUM);
+      tft.drawString("POI (" + String(this->poiCount) + ")", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 25, 1);
+      tft.setTextDatum(TL_DATUM);
+      tft.setFreeFont(NULL);
+      #endif
+      this->drawWardriveGeofenceBadge();
+      #else
       uint8_t line_count = 0;
       display_obj.tft.fillRect(0,
                               (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
@@ -6841,6 +7000,8 @@ void WiFiScan::displayWardriveStats() {
 
       this->drawWardriveGeofenceBadge();
 
+      #endif
+
     #endif
   #endif
 }
@@ -6852,6 +7013,14 @@ void WiFiScan::RunBeaconScan(uint8_t scan_mode, uint16_t color) {
   else if (scan_mode == WIFI_SCAN_WAR_DRIVE) {
     #ifdef HAS_GPS
       if (gps_obj.getGpsModuleStatus()) {
+        memset(this->wardrive_cycle_counts, 0, sizeof(this->wardrive_cycle_counts));
+        memset(this->wardrive_display_counts, 0, sizeof(this->wardrive_display_counts));
+        memset(this->wardrive_weight_counts, 0, sizeof(this->wardrive_weight_counts));
+        this->wardrive_cycles = 0;
+        this->wardrive_calibration = true;
+        this->wardrive_channel_index = 0;
+        this->wardrive_wifi_24 = this->wardrive_wifi_5 = 0;
+        for (uint8_t i = 0; i < 5; ++i) this->wardrive_recent[i].rssi = -127;
         startLog("wardrive");
         buffer_obj.append(this->header_line);
         this->openPoiFile();

@@ -506,6 +506,19 @@ class WiFiScan
     bool scan_complete = false;
 
     uint8_t wardrive_channel_index = 0;
+    uint16_t wardrive_cycle_counts[178] = {};
+    uint16_t wardrive_display_counts[178] = {};
+    uint16_t wardrive_weight_counts[178] = {};
+    uint8_t wardrive_cycles = 0;
+    bool wardrive_calibration = true;
+    uint32_t wardrive_wifi_24 = 0;
+    uint32_t wardrive_wifi_5 = 0;
+    struct WardriveRecent {
+      char name[23] = {};
+      int16_t rssi = -127;
+      uint8_t kind = 0;
+    } wardrive_recent[5];
+    portMUX_TYPE wardrive_recent_mux = portMUX_INITIALIZER_UNLOCKED;
     GeofenceConfig geofences[MAX_GEOFENCES];
     bool geofence_paused = false;
     uint32_t last_geofence_check = 0;
@@ -923,6 +936,7 @@ class WiFiScan
 
 
   public:
+    void recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind);
     struct FoxHuntTarget {
       uint8_t mac[6] = {};
       String name = "";
