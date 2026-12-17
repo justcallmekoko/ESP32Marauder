@@ -23,7 +23,13 @@ namespace CookieGuzzler {
 // Commits sent from one spoofed MAC before rotating to a fresh MAC.
 static const uint8_t DEFAULT_BURST_LEN = 10;
 
-// Minimum gap between commits to the same target (ms). Gives the AP room to
+// Commits injected back-to-back (1 ms apart) each time the burst interval
+// elapses. 10 per 100 ms tick == ~100 commits/s per target: enough to outrun
+// the AP's SAE confirm-timeout drain on cheap APs while one P-256 scalar
+// mult per frame keeps our own CPU the rate limiter.
+static const uint8_t TX_PER_TICK = 10;
+
+// Minimum gap between bursts to the same target (ms). Gives the AP room to
 // run its retransmission cycle between our injections.
 static const uint16_t BURST_INTERVAL_MS = 100;
 
