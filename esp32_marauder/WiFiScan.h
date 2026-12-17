@@ -185,6 +185,7 @@
 #define REMOTE_ID_SCAN_TARGET 88
 #define WIFI_SCAN_CSI_MOTION 89
 #define BT_ATTACK_BLERP_CHECK 90
+#define WIFI_ATTACK_COOKIE_GUZZLER 91
 
 #define WIFI_ATTACK_FUNNY_BEACON 99 
 
@@ -521,6 +522,7 @@ class WiFiScan
     uint32_t initTime = 0;
     marauder::GpsTrackerStats gps_tracker_stats;
     uint32_t last_ui_update = 0;
+    uint32_t guz_last_serial_ms = 0;
     uint32_t last_sour_apple_update = 0;
     uint32_t last_ibeacon_ui_update = 0;
     bool run_setup = true;
@@ -846,6 +848,7 @@ class WiFiScan
     void executeBLESpam(EBLEPayloadType type);
     void startWardriverWiFi();
     void saeAttackLoop(uint32_t currentTime);
+    void guzzlerAttackLoop(uint32_t currentTime);
     void processPwnagotchiBeacon(const uint8_t* frame, int length);
 
     void startWiFiAttacks(uint8_t scan_mode, uint16_t color, const char* title_string);
@@ -855,7 +858,7 @@ class WiFiScan
     void packetRateLoop(uint32_t tick);
     void packetMonitorMain(uint32_t currentTime);
     void updateMidway();
-    bool sendSAECommitFrame(uint8_t* targ_addr, uint8_t* src_addr) ;
+    bool sendSAECommitFrame(uint8_t* targ_addr, uint8_t* src_addr, bool include_act = true) ;
     void sendProbeAttack(uint32_t currentTime);
     void sendBadMsgAttack(uint32_t currentTime, bool all = false);
     void sendAssocSleepAttack(uint32_t currentTime, bool all = false);

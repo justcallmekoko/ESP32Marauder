@@ -67,6 +67,12 @@ struct AccessPoint {
   bool has_msg_3;
   bool has_msg_4;
   uint32_t last_seen_ms;
+  // Cookie Guzzler (SAE muted-peer) per-AP audit state
+  uint32_t guz_tx = 0;        // SAE Commits we sent to this AP
+  uint32_t guz_rx = 0;        // AP SAE frames observed (retransmissions)
+  uint8_t guz_src[6] = {0};   // current spoofed STA MAC for this AP
+  uint8_t guz_burst = 0;      // commits sent from current spoofed MAC
+  uint32_t guz_last_ms = 0;   // last commit timestamp for this AP
 };
 
 class CaptiveRequestHandler : public AsyncWebHandler {

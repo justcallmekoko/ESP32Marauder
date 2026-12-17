@@ -1403,6 +1403,9 @@ void CommandLine::runCommand(String input) {
         else if (attack_type == ATTACK_TYPE_SAE) {
           this->startScanFromCLI(WIFI_ATTACK_SAE_COMMIT, TFT_CYAN, "SAE Commit spam");
         }
+        else if (attack_type == ATTACK_TYPE_GUZZLER) {
+          this->startScanFromCLI(WIFI_ATTACK_COOKIE_GUZZLER, TFT_ORANGE, "Cookie Guzzler SAE audit");
+        }
         else if (attack_type == ATTACK_TYPE_CSA) {
           this->startScanFromCLI(WIFI_ATTACK_CSA, TFT_CYAN, "Channel Switch Announcement attack");
         }
