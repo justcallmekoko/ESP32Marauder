@@ -206,6 +206,7 @@ class MenuFunctions
 
     void buildWiFiFoxHuntMenu();
     void buildBluetoothFoxHuntMenu();
+    void buildBlerpMenu();
     void buildFoxTargetList(FoxHuntListKind type, int context_ap = -1);
     void buildFoxSortMenu();
     void buildFoxFilterMenu();
@@ -305,6 +306,8 @@ class MenuFunctions
     Menu foxSortMenu;
     Menu foxFilterMenu;
 
+    Menu blerpMenu;
+
     #ifdef HAS_DIRECT_UPLOAD
       Menu deleteAllMenu;
       Menu uploadAllMenu;
@@ -315,6 +318,9 @@ class MenuFunctions
     // Menu icons
 
     void buildUploadFileMenu();
+    #ifdef HAS_DIRECT_UPLOAD
+      void runWardriveUpload(uint8_t upload_type, bool batch);
+    #endif
     void setupSDFileList(bool update = false);
     void buildSDFileMenu(bool update = false);
     void buildSavedWifiMenu(bool replace_mode = false);

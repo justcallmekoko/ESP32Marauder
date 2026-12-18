@@ -1,6 +1,7 @@
 #include "MenuFunctions.h"
 #include "MenuMarquee.h"
 #include "CommandLine.h"
+#include "BlerpCheck.h"
 #include "OwnedListLifecycle.h"
 #include "CensorText.h"
 #include "lang_var.h"
@@ -378,6 +379,7 @@ void MenuFunctions::main(uint32_t currentTime)
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_BAD_MSG) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP_TARGETED) &&
+      (wifi_scan_obj.currentScanMode != BT_ATTACK_BLERP_CHECK) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_MIMIC) &&
 	  (wifi_scan_obj.currentScanMode != WIFI_ATTACK_FUNNY_BEACON) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_RICK_ROLL))
@@ -569,6 +571,7 @@ void MenuFunctions::main(uint32_t currentTime)
           (wifi_scan_obj.currentScanMode == BT_SCAN_SIMPLE) ||
           (wifi_scan_obj.currentScanMode == BT_SCAN_SIMPLE_TWO) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_SOUR_APPLE) ||
+          (wifi_scan_obj.currentScanMode == BT_ATTACK_BLERP_CHECK) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_APPLE_JUICE) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_SWIFTPAIR_SPAM) ||
           (wifi_scan_obj.currentScanMode == BT_ATTACK_SPAM_ALL) ||
@@ -684,6 +687,7 @@ void MenuFunctions::main(uint32_t currentTime)
             (wifi_scan_obj.currentScanMode == BT_SCAN_SIMPLE) ||
             (wifi_scan_obj.currentScanMode == BT_SCAN_SIMPLE_TWO) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_SOUR_APPLE) ||
+            (wifi_scan_obj.currentScanMode == BT_ATTACK_BLERP_CHECK) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_APPLE_JUICE) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_SWIFTPAIR_SPAM) ||
             (wifi_scan_obj.currentScanMode == BT_ATTACK_SPAM_ALL) ||
@@ -1895,6 +1899,57 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
 #endif
 
 #ifdef HAS_DIRECT_UPLOAD
+  static bool isWardriveUploadLog(const String& name) {
+    return (name.startsWith("wardrive_") || name.startsWith("wigle-")) &&
+           !name.endsWith(".wigle") && !name.endsWith(".wdg") &&
+           !name.endsWith(".gpx");
+  }
+
+  void MenuFunctions::runWardriveUpload(uint8_t upload_type, bool batch) {
+    const char* service = upload_type == WIGLE_UPLOAD ? "WiGLE" :
+                          upload_type == WDG_UPLOAD ? "WDG WARS" : "BOTH";
+    wifi_scan_obj.setUploadFileContext(0, 0, "");
+    if (!sd_obj.supported || !sd_obj.sd_files) {
+      wifi_scan_obj.showUploadFailure(service, "SD card not available");
+      return;
+    }
+    uint16_t total = batch ? 0 : 1;
+    if (batch) {
+      for (int i = 0; i < sd_obj.sd_files->size(); ++i)
+        if (isWardriveUploadLog(sd_obj.sd_files->get(i))) ++total;
+    }
+    if (!total) {
+      wifi_scan_obj.showUploadFailure(service, "No wardrive logs found");
+      return;
+    }
+    if (!settings_obj.getSavedWifiCount()) {
+      wifi_scan_obj.showUploadFailure(service, "No saved WiFi network");
+      return;
+    }
+    if (!wifi_scan_obj.joinSavedWiFi(true)) {
+      wifi_scan_obj.showUploadFailure(service, "Could not connect to WiFi");
+      return;
+    }
+
+    uint16_t succeeded = 0;
+    uint16_t failed = 0;
+    uint16_t current = 0;
+    const int fileCount = batch ? sd_obj.sd_files->size() : 1;
+    for (int i = 0; i < fileCount; ++i) {
+      const String name = batch ? sd_obj.sd_files->get(i) : sd_obj.selected_file_name;
+      if (batch && !isWardriveUploadLog(name)) continue;
+      ++current;
+      wifi_scan_obj.setUploadFileContext(current, total, name);
+      Serial.println("Uploading " + name + "...");
+      if (wifi_scan_obj.uploadFile("/" + name, true, upload_type)) ++succeeded;
+      else ++failed;
+    }
+    WiFi.disconnect(true);
+    delay(100);
+    wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+    wifi_scan_obj.showUploadSummary(succeeded, failed, total);
+  }
+
   void MenuFunctions::buildUploadFileMenu() {
     if (sd_obj.supported) {
       this->setupSDFileList();
@@ -2216,6 +2271,45 @@ void MenuFunctions::buildBluetoothFoxHuntMenu() {
   this->changeMenu(&foxHuntMenu, true);
 }
 
+// BLERP Check: sweep every connectable BLE device, or probe a single device
+// picked from the retained BLE list (populated by the BLE sniff scans).
+void MenuFunctions::buildBlerpMenu() {
+  #ifdef HAS_BT
+  if (blerpMenu.list == nullptr)
+    blerpMenu.list = new LinkedList<MenuNode>();
+  else
+    blerpMenu.list->clear();
+  blerpMenu.parentMenu = &bluetoothAttackMenu;
+  this->addNodes(&blerpMenu, text09, TFTLIGHTGREY, 0, [this]() { this->changeMenu(blerpMenu.parentMenu, true); });
+  this->addNodes(&blerpMenu, "Sweep All Devices", TFTORANGE, ATTACKS, [this]() {
+    blerp_obj.SetSweepSaved(true);
+    display_obj.clearScreen();
+    this->drawStatusBar();
+    wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);
+  });
+  this->addNodes(&blerpMenu, "Refresh", TFTYELLOW, 255, [this]() { buildBlerpMenu(); });
+
+  if (ble_devices == nullptr || ble_devices->size() == 0) {
+    this->addNodes(&blerpMenu, "No devices. Sniff BT first.", TFTDARKGREY, 255, [this]() { buildBlerpMenu(); });
+  }
+
+  for (int i = 0; i < ble_devices->size(); i++) {
+    const BleDevice& device = ble_devices->get(i);
+    String label = String(device.rssi) + " " +
+                   screenIdentifier(device.name.length() ? device.name : macToString(device.mac));
+    this->addNodes(&blerpMenu, label.c_str(), rssiToMenuColor(device.rssi), 255, [this, i]() {
+      const BleDevice& dev = ble_devices->get(i);
+      blerp_obj.SetSingleTarget(dev.mac,
+                                dev.name.length() ? dev.name : macToString(dev.mac));
+      display_obj.clearScreen();
+      this->drawStatusBar();
+      wifi_scan_obj.StartScan(BT_ATTACK_BLERP_CHECK, TFT_ORANGE);
+    });
+  }
+  this->changeMenu(&blerpMenu, true);
+  #endif
+}
+
 // Function to build the menus
 void MenuFunctions::RunSetup()
 {
@@ -2326,6 +2420,7 @@ void MenuFunctions::RunSetup()
   #endif
 
   foxHuntMenu.list = new LinkedList<MenuNode>();
+  blerpMenu.list = new LinkedList<MenuNode>();
   reconMenu.buildKind = MenuBuildKind::RECON;
 
   // Work menu names
@@ -2589,6 +2684,13 @@ void MenuFunctions::RunSetup()
       }, settings_obj.loadSetting<bool>(settingName.c_str()));
     }
   }
+
+  #if defined(HAS_TOUCH) && defined(HAS_ILI9341) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
+    this->addNodes(&settingsMenu, "Calibrate Touch", TFTCYAN, SETTINGS, [this]() {
+      display_obj.calibrateTouch();
+      this->changeMenu(&settingsMenu, true);
+    });
+  #endif
 
   Serial.println("Finished settings nodes");
 
@@ -4025,144 +4127,17 @@ void MenuFunctions::buildWiFiGeneralMenu()
       this->changeMenu(uploadAllMenu.parentMenu, true);
     });
     this->addNodes(&uploadAllMenu, "WiGLE", TFTLIGHTGREY, 0, [this]() {
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-
-      if (settings_obj.getSavedWifiCount() == 0) {
-        display_obj.clearScreen();
-        display_obj.tft.setTextWrap(true);
-        display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-        display_obj.tft.println("WiFi Credentials Empty.");
-        display_obj.tft.println("Returning...");
-        display_obj.tft.setTextWrap(false);
-      }
-      else {
-        if (!wifi_scan_obj.joinSavedWiFi(true)) {
-          display_obj.clearScreen();
-          display_obj.tft.setTextWrap(true);
-          display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-          display_obj.tft.println("Could not connect to WiFi.");
-          display_obj.tft.println("Returning...");
-          display_obj.tft.setTextWrap(false);
-        }
-        else {
-          delay(1000);
-          for (int i = 0; i < sd_obj.sd_files->size(); i++) {
-            if (sd_obj.sd_files->get(i).startsWith("wardrive_") || sd_obj.sd_files->get(i).startsWith("wigle-")) {
-              if (!sd_obj.sd_files->get(i).endsWith(".wigle") && !sd_obj.sd_files->get(i).endsWith(".wdg") && !sd_obj.sd_files->get(i).endsWith(".gpx")) {
-                Serial.println("Uploading " + sd_obj.sd_files->get(i) + "...");
-                if (wifi_scan_obj.uploadFile("/" + sd_obj.sd_files->get(i), true, WIGLE_UPLOAD)) {
-                  display_obj.clearScreen();
-                  display_obj.showCenterText("WiGLE OK", TFT_HEIGHT / 2);
-                } else {
-                  display_obj.clearScreen();
-                  display_obj.showCenterText("WiGLE failed", TFT_HEIGHT / 2);
-                }
-              }
-            }
-          }
-          WiFi.disconnect(true);
-          delay(100);
-          wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
-        }
-      }
-
-      delay(2000);
-
+      this->runWardriveUpload(WIGLE_UPLOAD, true);
       this->changeMenu(uploadAllMenu.parentMenu, true);
     });
     this->addNodes(&uploadAllMenu, "WDGWars", TFTLIGHTGREY, 0, [this]() {
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-
-      if (settings_obj.getSavedWifiCount() == 0) {
-        display_obj.clearScreen();
-        display_obj.tft.setTextWrap(true);
-        display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-        display_obj.tft.println("WiFi Credentials Empty.");
-        display_obj.tft.println("Returning...");
-        display_obj.tft.setTextWrap(false);
-      }
-      else {
-        if (!wifi_scan_obj.joinSavedWiFi(true)) {
-          display_obj.clearScreen();
-          display_obj.tft.setTextWrap(true);
-          display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-          display_obj.tft.println("Could not connect to WiFi.");
-          display_obj.tft.println("Returning...");
-          display_obj.tft.setTextWrap(false);
-        }
-        else {
-          delay(1000);
-          for (int i = 0; i < sd_obj.sd_files->size(); i++) {
-            if (sd_obj.sd_files->get(i).startsWith("wardrive_") || sd_obj.sd_files->get(i).startsWith("wigle-")) {
-              if (!sd_obj.sd_files->get(i).endsWith(".wigle") && !sd_obj.sd_files->get(i).endsWith(".wdg") && !sd_obj.sd_files->get(i).endsWith(".gpx")) {
-                Serial.println("Uploading " + sd_obj.sd_files->get(i) + "...");
-                if (wifi_scan_obj.uploadFile("/" + sd_obj.sd_files->get(i), true, WDG_UPLOAD)) {
-                  display_obj.clearScreen();
-                  display_obj.showCenterText("WDG OK", TFT_HEIGHT / 2);
-                } else {
-                  display_obj.clearScreen();
-                  display_obj.showCenterText("WDG failed", TFT_HEIGHT / 2);
-                }
-              }
-            }
-          }
-          WiFi.disconnect(true);
-          delay(100);
-          wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
-        }
-      }
-
-      delay(2000);
-
+      this->runWardriveUpload(WDG_UPLOAD, true);
       this->changeMenu(uploadAllMenu.parentMenu, true);
     });
     this->addNodes(&uploadAllMenu, "Both", TFTLIGHTGREY, 0, [this]() {
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-
-      if (settings_obj.getSavedWifiCount() == 0) {
-        display_obj.clearScreen();
-        display_obj.tft.setTextWrap(true);
-        display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-        display_obj.tft.println("WiFi Credentials Empty.");
-        display_obj.tft.println("Returning...");
-        display_obj.tft.setTextWrap(false);
-      }
-      else {
-        if (!wifi_scan_obj.joinSavedWiFi(true)) {
-          display_obj.clearScreen();
-          display_obj.tft.setTextWrap(true);
-          display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-          display_obj.tft.println("Could not connect to WiFi.");
-          display_obj.tft.println("Returning...");
-          display_obj.tft.setTextWrap(false);
-        }
-        else {
-          delay(1000);
-          for (int i = 0; i < sd_obj.sd_files->size(); i++) {
-            if (sd_obj.sd_files->get(i).startsWith("wardrive_") || sd_obj.sd_files->get(i).startsWith("wigle-")) {
-              if (!sd_obj.sd_files->get(i).endsWith(".wigle") && !sd_obj.sd_files->get(i).endsWith(".wdg") && !sd_obj.sd_files->get(i).endsWith(".gpx")) {
-                Serial.println("Uploading " + sd_obj.sd_files->get(i) + "...");
-                if (wifi_scan_obj.uploadFile("/" + sd_obj.sd_files->get(i), true, BOTH_UPLOAD)) {
-                  display_obj.clearScreen();
-                  display_obj.showCenterText("Upload OK", TFT_HEIGHT / 2);
-                } else {
-                  display_obj.clearScreen();
-                  display_obj.showCenterText("Upload failed", TFT_HEIGHT / 2);
-                }
-              }
-            }
-          }
-          WiFi.disconnect(true);
-          delay(100);
-          wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
-        }
-      }
-
-      delay(2000);
-
+      this->runWardriveUpload(BOTH_UPLOAD, true);
       this->changeMenu(uploadAllMenu.parentMenu, true);
     });
-
     deleteAllMenu.parentMenu = &uploadLogsMenu;
     this->addNodes(&deleteAllMenu, "No", TFTLIGHTGREY, 0, [this]() {
       this->changeMenu(deleteAllMenu.parentMenu, true);
@@ -4202,127 +4177,15 @@ void MenuFunctions::buildWiFiGeneralMenu()
       this->changeMenu(actionMenu.parentMenu, true);
     });
     this->addNodes(&actionMenu, "WiGLE", TFTLIGHTGREY, 0, [this]() {
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-
-      if (settings_obj.getSavedWifiCount() == 0) {
-        display_obj.clearScreen();
-        display_obj.tft.setTextWrap(true);
-        display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-        display_obj.tft.println("WiFi Credentials Empty.");
-        display_obj.tft.println("Returning...");
-        display_obj.tft.setTextWrap(false);
-      }
-      else {
-        if (!wifi_scan_obj.joinSavedWiFi(true)) {
-          display_obj.clearScreen();
-          display_obj.tft.setTextWrap(true);
-          display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-          display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-          display_obj.tft.println("Could not connect to WiFi.");
-          display_obj.tft.println("Returning...");
-          display_obj.tft.setTextWrap(false);
-        }
-        else {
-          delay(1000);
-          Serial.println("Uploading " + sd_obj.selected_file_name + "...");
-          if (wifi_scan_obj.uploadFile("/" + sd_obj.selected_file_name, true, WIGLE_UPLOAD)) {
-            display_obj.clearScreen();
-            display_obj.showCenterText("WiGLE OK", TFT_HEIGHT / 2, true);
-          } else {
-            display_obj.clearScreen();
-            display_obj.showCenterText("WiGLE failed", TFT_HEIGHT / 2, true);
-          }
-
-          WiFi.disconnect(true);
-          delay(100);
-          wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
-        }
-      }
-
-      delay(2000);
-
+      this->runWardriveUpload(WIGLE_UPLOAD, false);
       this->changeMenu(&actionMenu, true);
     });
     this->addNodes(&actionMenu, "WDGWars", TFTLIGHTGREY, 0, [this]() {
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-
-      if (settings_obj.getSavedWifiCount() == 0) {
-        display_obj.clearScreen();
-        display_obj.tft.setTextWrap(true);
-        display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-        display_obj.tft.println("WiFi Credentials Empty.");
-        display_obj.tft.println("Returning...");
-        display_obj.tft.setTextWrap(false);
-      }
-      else {
-        if (!wifi_scan_obj.joinSavedWiFi(true)) {
-          display_obj.clearScreen();
-          display_obj.tft.setTextWrap(true);
-          display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-          display_obj.tft.println("Could not connect to WiFi.");
-          display_obj.tft.println("Returning...");
-          display_obj.tft.setTextWrap(false);
-        }
-        else {
-          delay(1000);
-          Serial.println("Uploading " + sd_obj.selected_file_name + "...");
-          if (wifi_scan_obj.uploadFile("/" + sd_obj.selected_file_name, true, WDG_UPLOAD)) {
-            display_obj.clearScreen();
-            display_obj.showCenterText("WDG OK", TFT_HEIGHT / 2, true);
-          } else {
-            display_obj.clearScreen();
-            display_obj.showCenterText("WDG failed", TFT_HEIGHT / 2, true);
-          }
-
-          WiFi.disconnect(true);
-        delay(100);
-        wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
-        }
-      }
-
-      delay(2000);
-
+      this->runWardriveUpload(WDG_UPLOAD, false);
       this->changeMenu(&actionMenu, true);
     });
     this->addNodes(&actionMenu, "Both", TFTLIGHTGREY, 0, [this]() {
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-
-      if (settings_obj.getSavedWifiCount() == 0) {
-        display_obj.clearScreen();
-        display_obj.tft.setTextWrap(true);
-        display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-        display_obj.tft.println("WiFi Credentials Empty.");
-        display_obj.tft.println("Returning...");
-        display_obj.tft.setTextWrap(false);
-      }
-      else {
-        if (!wifi_scan_obj.joinSavedWiFi(true)) {
-          display_obj.clearScreen();
-          display_obj.tft.setTextWrap(true);
-          display_obj.tft.setCursor(0, SCREEN_HEIGHT / 3);
-          display_obj.tft.println("Could not connect to WiFi.");
-          display_obj.tft.println("Returning...");
-          display_obj.tft.setTextWrap(false);
-        }
-        else {
-          delay(1000);
-          Serial.println("Uploading " + sd_obj.selected_file_name + "...");
-          if (wifi_scan_obj.uploadFile("/" + sd_obj.selected_file_name, true, BOTH_UPLOAD)) {
-            display_obj.clearScreen();
-            display_obj.showCenterText("Upload OK", TFT_HEIGHT / 2, true);
-          } else {
-            display_obj.clearScreen();
-            display_obj.showCenterText("Upload failed", TFT_HEIGHT / 2, true);
-          }
-
-          WiFi.disconnect(true);
-          delay(100);
-          wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
-        }
-      }
-
-      delay(2000);
-
+      this->runWardriveUpload(BOTH_UPLOAD, false);
       this->changeMenu(&actionMenu, true);
     });
   #endif
@@ -4477,6 +4340,9 @@ void MenuFunctions::buildBluetoothAttackMenu()
     display_obj.clearScreen();
     this->drawStatusBar();
     wifi_scan_obj.StartScan(BT_ATTACK_SPAM_ALL, TFT_MAGENTA);
+  });
+  this->addNodes(&bluetoothAttackMenu, "BLERP Check", TFTORANGE, ATTACKS, [this]() {
+    buildBlerpMenu();
   });
 
 #endif

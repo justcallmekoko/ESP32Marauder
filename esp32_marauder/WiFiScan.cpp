@@ -9,6 +9,7 @@
 #endif
 #include "ReconMission.h"
 #include "FoxHuntTarget.h"
+#include "BlerpCheck.h"
 #include "BeaconFrame.h"
 #include "WdgResponse.h"
 #include "UploadStreamBuffer.h"
@@ -677,6 +678,7 @@ extern "C" {
               if (device_match_check >= 0) {
                 recon_obj.queueRepeat(ble_device.is_ibeacon ? 'I' : 'B', ble_device.mac, ble_device.rssi, 0);
                 ble_device.selected = ble_devices->get(device_match_check).selected;
+                ble_device.blerp_level = ble_devices->get(device_match_check).blerp_level;
                 ble_device.name = ble_devices->get(device_match_check).name;
                 memcpy(ble_device.mac, ble_devices->get(device_match_check).mac, sizeof(mac_char));
                 ble_devices->set(device_match_check, ble_device);
@@ -797,7 +799,9 @@ extern "C" {
                   String serial;
 
                   // Final decision on marking as Flock Penguin battery
-                  if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char)))
+                  bool flock = wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial) || wifi_scan_obj.checkFlockOUI(mac_char);
+                  wifi_scan_obj.recordWardriveDevice(name.length() ? name : macToString(mac_char), advertisedDevice->getRSSI(), flock ? 2 : 1);
+                  if (flock)
                     wifi_scan_obj.flock_devices++;
                 }
               }
@@ -1369,6 +1373,7 @@ extern "C" {
               if (device_match_check >= 0) {
                 recon_obj.queueRepeat(ble_device.is_ibeacon ? 'I' : 'B', ble_device.mac, ble_device.rssi, 0);
                 ble_device.selected = ble_devices->get(device_match_check).selected;
+                ble_device.blerp_level = ble_devices->get(device_match_check).blerp_level;
                 ble_device.name = ble_devices->get(device_match_check).name;
                 memcpy(ble_device.mac, ble_devices->get(device_match_check).mac, sizeof(mac_char));
                 ble_devices->set(device_match_check, ble_device);
@@ -1534,7 +1539,9 @@ extern "C" {
                   String serial;
 
                   // Final decision on marking as Flock Penguin battery
-                  if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char))) {
+                  bool flock = wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial) || wifi_scan_obj.checkFlockOUI(mac_char);
+                  wifi_scan_obj.recordWardriveDevice(name.length() ? name : macToString(mac_char), advertisedDevice->getRSSI(), flock ? 2 : 1);
+                  if (flock) {
                     wifi_scan_obj.flock_devices++;
                   }
 
@@ -2907,6 +2914,11 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
       RunSwiftpairSpam(scan_mode, color);
     #endif
   }
+  else if (scan_mode == BT_ATTACK_BLERP_CHECK) {
+    #ifdef HAS_BT
+      blerp_obj.StartScan(scan_mode, color);
+    #endif
+  }
   else if (scan_mode == BT_SCAN_SKIMMERS) {
     #ifdef HAS_BT
       RunBluetoothScan(scan_mode, color);
@@ -3169,6 +3181,9 @@ bool WiFiScan::shutdownBLE() {
 
 // Function to stop all wifi scans
 void WiFiScan::StopScan(uint8_t scan_mode) {
+  #ifdef HAS_BT
+    blerp_obj.Stop();
+  #endif
   #ifdef HAS_SD
     if ((currentScanMode == REMOTE_ID_SCAN_ALL) ||
         (currentScanMode == REMOTE_ID_SCAN_TARGET))
@@ -6387,6 +6402,9 @@ void WiFiScan::executeWarDrive() {
             this_bssid_raw[5]
           );
 
+          const uint16_t channel = WiFi.channel(i);
+          if (channel < 178 && this->wardrive_cycle_counts[channel] < UINT16_MAX)
+            this->wardrive_cycle_counts[channel]++;
           if (this->seen_mac(this_bssid_raw))
             continue;
 
@@ -6395,7 +6413,6 @@ void WiFiScan::executeWarDrive() {
           String ssid = WiFi.SSID(i);
           ssid.replace(",", "_");
 
-          const uint16_t channel = WiFi.channel(i);
           String wardrive_line =
             WiFi.BSSIDstr(i) + "," +
             ssid + "," +
@@ -6416,6 +6433,11 @@ void WiFiScan::executeWarDrive() {
           }
 
           this->beacon_frames++;
+          if (channel < 178) {
+            if (channel <= 14) this->wardrive_wifi_24++;
+            else this->wardrive_wifi_5++;
+          }
+          this->recordWardriveDevice(ssid.length() ? ssid : WiFi.BSSIDstr(i), WiFi.RSSI(i), 0);
         }
 
         WiFi.scanDelete();
@@ -6475,17 +6497,42 @@ void WiFiScan::executeWarDrive() {
       if (!this->ble_scanning) {
         // BLE just finished, or WiFi channel cycle completed without BLE support.
         // Start the next WiFi channel cycle.
-        if (this->wardrive_channel_index >= wardrive_channel_count)
+        if (this->wardrive_channel_index >= wardrive_channel_count) {
           this->wardrive_channel_index = 0;
+          memcpy(this->wardrive_display_counts, this->wardrive_cycle_counts,
+                 sizeof(this->wardrive_cycle_counts));
+          if (this->wardrive_calibration)
+            memcpy(this->wardrive_weight_counts, this->wardrive_cycle_counts,
+                   sizeof(this->wardrive_cycle_counts));
+          memset(this->wardrive_cycle_counts, 0, sizeof(this->wardrive_cycle_counts));
+          this->wardrive_cycles++;
+          this->wardrive_calibration = (this->wardrive_cycles % 5 == 0);
+        }
 
-        uint8_t scan_channel = wardrive_channels[this->wardrive_channel_index];
-        this->wardrive_channel_index++;
+        uint8_t scan_channel;
+        do {
+          scan_channel = wardrive_channels[this->wardrive_channel_index++];
+          if (!this->wardrive_calibration) break;
+          bool seen_earlier = false;
+          for (uint8_t i = 0; i + 1 < this->wardrive_channel_index; ++i)
+            if (wardrive_channels[i] == scan_channel) { seen_earlier = true; break; }
+          if (!seen_earlier) break;
+        } while (this->wardrive_channel_index < wardrive_channel_count);
 
+        // Every fifth pass uses a uniform dwell to refresh the popularity data.
+        // The cap keeps busy channels from starving the rest of the spectrum.
+        const uint16_t base_dwell =
         #ifdef HAS_DUAL_BAND
-          WiFi.scanNetworks(true, true, false, 80, scan_channel);
+          100;
         #else
-          WiFi.scanNetworks(true, true, false, 125, scan_channel);
+          125;
         #endif
+        uint16_t dwell = base_dwell;
+        if (!this->wardrive_calibration && scan_channel < 178) {
+          const uint16_t count = this->wardrive_weight_counts[scan_channel];
+          dwell += (count > 8 ? 8 : count) * 20;
+        }
+        WiFi.scanNetworks(true, true, false, dwell, scan_channel);
       }
     }
   #endif
@@ -6567,9 +6614,14 @@ void WiFiScan::drawWardriveGeofenceBadge() {
       label.remove(label.length() - 1);
 
     const uint16_t color = this->geofence_paused ? TFT_RED : TFT_GREEN;
-    display_obj.tft.fillRect(0, badge_y, SCREEN_WIDTH, badge_height, TFT_BLACK);
+    #if defined(HAS_FULL_SCREEN) && SCREEN_WIDTH >= 240 && SCREEN_HEIGHT >= 320
+      const uint16_t badge_background = display_obj.tft.color565(27, 32, 39);
+    #else
+      const uint16_t badge_background = TFT_BLACK;
+    #endif
+    display_obj.tft.fillRect(0, badge_y, SCREEN_WIDTH, badge_height, badge_background);
     display_obj.tft.drawRect(0, badge_y, SCREEN_WIDTH, badge_height, color);
-    display_obj.tft.setTextColor(color, TFT_BLACK);
+    display_obj.tft.setTextColor(color, badge_background);
     display_obj.tft.setCursor(3, badge_y + 2);
     display_obj.tft.print(label);
   #endif
@@ -6764,9 +6816,127 @@ void WiFiScan::displayAPStats() {
   #endif
 }
 
+void WiFiScan::recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind) {
+  // Keep only five strongest observations since the last screen refresh.
+  portENTER_CRITICAL(&wardrive_recent_mux);
+  for (uint8_t i = 0; i < 5; ++i) {
+    if (rssi > wardrive_recent[i].rssi) {
+      for (uint8_t j = 4; j > i; --j) wardrive_recent[j] = wardrive_recent[j - 1];
+      strncpy(wardrive_recent[i].name, name.c_str(), 22);
+      wardrive_recent[i].name[22] = '\0';
+      wardrive_recent[i].rssi = rssi;
+      wardrive_recent[i].kind = kind;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&wardrive_recent_mux);
+}
+
+static String wardriveCompactCount(uint32_t count) {
+  if (count < 1000) return String(count);
+  if (count < 1000000) return String(count / 1000) + "." + String((count % 1000) / 100) + "K";
+  return String(count / 1000000) + "." + String((count % 1000000) / 100000) + "M";
+}
+
 void WiFiScan::displayWardriveStats() {
   #ifdef HAS_SCREEN
     #ifdef HAS_GPS
+      #if defined(HAS_FULL_SCREEN) && SCREEN_WIDTH >= 240 && SCREEN_HEIGHT >= 320
+      auto& tft = display_obj.tft;
+      tft.fillRect(0, 33, SCREEN_WIDTH, SCREEN_HEIGHT - 83, TFT_BLACK);
+      const uint16_t panel = tft.color565(27, 32, 39);
+      tft.fillRoundRect(4, 35, SCREEN_WIDTH - 8, 57, 5, panel);
+      tft.fillRoundRect(4, 95, SCREEN_WIDTH - 8, 43, 5, panel);
+      tft.fillRoundRect(4, 141, SCREEN_WIDTH - 8, 80, 5, panel);
+      tft.fillRoundRect(4, 224, SCREEN_WIDTH - 8, 32, 5, panel);
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextDatum(TL_DATUM);
+      const int16_t right = SCREEN_WIDTH - 10;
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("TOTAL", 10, 39, 2);
+      tft.drawString("FLOCK", SCREEN_WIDTH * 3 / 5, 39, 2);
+      tft.setTextColor(TFT_YELLOW, panel);
+      String totalLabel = wardriveCompactCount(this->beacon_frames + this->bt_frames);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextSize(totalLabel.length() > 5 ? 1 : 2);
+      tft.drawString(totalLabel, 10, 55, 1);
+      tft.setTextColor(TFT_RED, panel);
+      String flockLabel = wardriveCompactCount(this->flock_devices);
+      tft.setTextSize(flockLabel.length() > 3 ? 1 : 2);
+      tft.drawString(flockLabel, SCREEN_WIDTH * 3 / 5, 55, 1);
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("2.4 GHz", 10, 96, 2);
+      tft.drawString("5 GHz", SCREEN_WIDTH / 3 + 8, 96, 2);
+      tft.drawString("BT", SCREEN_WIDTH * 2 / 3 + 8, 96, 2);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextColor(TFT_GREEN, panel);
+      String wifi24Label = wardriveCompactCount(this->wardrive_wifi_24);
+      String wifi5Label = wardriveCompactCount(this->wardrive_wifi_5);
+      tft.drawString(wifi24Label, 10, 113, 1);
+      tft.drawString(wifi5Label, SCREEN_WIDTH / 3 + 8, 113, 1);
+      tft.setTextColor(TFT_CYAN, panel);
+      String btLabel = wardriveCompactCount(this->bt_frames);
+      tft.drawString(btLabel, SCREEN_WIDTH * 2 / 3 + 8, 113, 1);
+      tft.setFreeFont(NULL);
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("LATEST SCAN", 10, 143, 2);
+      WardriveRecent recent[5];
+      portENTER_CRITICAL(&wardrive_recent_mux);
+      memcpy(recent, this->wardrive_recent, sizeof(recent));
+      for (uint8_t i = 0; i < 5; ++i) this->wardrive_recent[i].rssi = -127;
+      portEXIT_CRITICAL(&wardrive_recent_mux);
+      for (uint8_t i = 0; i < 5; ++i) {
+        const WardriveRecent& item = recent[i];
+        if (item.rssi == -127) continue;
+        uint16_t color = item.kind == 2 ? TFT_RED : (item.kind == 1 ? TFT_CYAN : TFT_GREEN);
+        int16_t y = 160 + 12 * i;
+        tft.drawRect(9, y, 10, 10, color);
+        tft.setTextColor(color, panel);
+        tft.drawString(item.kind == 2 ? "F" : (item.kind == 1 ? "B" : "W"), 11, y + 1, 1);
+        tft.setTextColor(TFT_WHITE, panel);
+        String name = screenIdentifier(String(item.name));
+        while (name.length() > 1 && tft.textWidth(name, 1) > SCREEN_WIDTH - 86)
+          name.remove(name.length() - 1);
+        tft.drawString(name, 23, y + 1, 1);
+        tft.setTextDatum(TR_DATUM);
+        tft.drawString(String(item.rssi), right, y + 1, 1);
+        tft.setTextDatum(TL_DATUM);
+      }
+      tft.setTextColor(TFT_LIGHTGREY, panel);
+      tft.drawString("DISTRIBUTION GRAPH", 10, 229, 1);
+      tft.setTextDatum(TR_DATUM);
+      tft.drawString(this->wardrive_calibration ? "ANALYZING" : "WEIGHTS ON",
+                     SCREEN_WIDTH - 10, 229, 1);
+      tft.setTextDatum(TL_DATUM);
+      uint16_t peak = 1;
+      for (uint8_t c = 1; c < 178; ++c)
+        if (this->wardrive_display_counts[c] > peak) peak = this->wardrive_display_counts[c];
+      for (uint8_t c = 1; c <= 14; ++c) {
+        int16_t h = 12L * this->wardrive_display_counts[c] / peak;
+        tft.fillRect(10 + (c - 1) * (SCREEN_WIDTH - 20) / 40, 255 - h, 3, h, TFT_GREEN);
+      }
+      #ifdef HAS_DUAL_BAND
+      static const uint8_t channels5[] = {36,40,44,48,52,56,60,64,100,112,116,120,124,128,132,136,140,144,149,153,157,161,165,169,173,177};
+      for (uint8_t i = 0; i < sizeof(channels5); ++i) {
+        int16_t h = 12L * this->wardrive_display_counts[channels5[i]] / peak;
+        tft.fillRect(SCREEN_WIDTH / 2 + i * (SCREEN_WIDTH / 2 - 10) / sizeof(channels5), 255 - h, 2, h, TFT_CYAN);
+      }
+      #endif
+      #ifdef HAS_TOUCH
+      tft.fillRoundRect(4, SCREEN_HEIGHT - 49, SCREEN_WIDTH - 8, 45, 5, panel);
+      tft.drawRect(0, SCREEN_HEIGHT - 49, SCREEN_WIDTH, 49, TFT_MAGENTA);
+      tft.setTextColor(TFT_MAGENTA, panel);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextDatum(MC_DATUM);
+      tft.drawString("POI (" + String(this->poiCount) + ")", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 25, 1);
+      tft.setTextDatum(TL_DATUM);
+      tft.setFreeFont(NULL);
+      #endif
+      this->drawWardriveGeofenceBadge();
+      #else
       uint8_t line_count = 0;
       display_obj.tft.fillRect(0,
                               (STATUS_BAR_WIDTH * 2) + 1 + EXT_BUTTON_WIDTH,
@@ -6830,6 +7000,8 @@ void WiFiScan::displayWardriveStats() {
 
       this->drawWardriveGeofenceBadge();
 
+      #endif
+
     #endif
   #endif
 }
@@ -6841,6 +7013,14 @@ void WiFiScan::RunBeaconScan(uint8_t scan_mode, uint16_t color) {
   else if (scan_mode == WIFI_SCAN_WAR_DRIVE) {
     #ifdef HAS_GPS
       if (gps_obj.getGpsModuleStatus()) {
+        memset(this->wardrive_cycle_counts, 0, sizeof(this->wardrive_cycle_counts));
+        memset(this->wardrive_display_counts, 0, sizeof(this->wardrive_display_counts));
+        memset(this->wardrive_weight_counts, 0, sizeof(this->wardrive_weight_counts));
+        this->wardrive_cycles = 0;
+        this->wardrive_calibration = true;
+        this->wardrive_channel_index = 0;
+        this->wardrive_wifi_24 = this->wardrive_wifi_5 = 0;
+        for (uint8_t i = 0; i < 5; ++i) this->wardrive_recent[i].rssi = -127;
         startLog("wardrive");
         buffer_obj.append(this->header_line);
         this->openPoiFile();
@@ -11994,72 +12174,205 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
 #ifdef HAS_DIRECT_UPLOAD
   // GCOVR_EXCL_START -- host tests do not provide a TFT implementation.
   #ifdef HAS_SCREEN
+  void WiFiScan::setUploadFileContext(uint16_t index, uint16_t total, const String& name) {
+    upload_file_index = index;
+    upload_file_total = total;
+    upload_file_name = name;
+    upload_drawn_percent = 255;
+  }
+
   void WiFiScan::drawUploadProgress(const char* service, uint8_t percent, bool waiting) {
     const uint8_t safePercent = min(percent, (uint8_t)100);
+    if (safePercent == upload_drawn_percent && waiting == upload_drawn_waiting) return;
+    const bool redraw = upload_drawn_percent == 255 || safePercent == 0 || waiting != upload_drawn_waiting;
     const uint16_t accent = waiting ? TFT_YELLOW : TFT_CYAN;
-    const int margin = 8;
-    const int barX = margin;
-    const int barW = TFT_WIDTH - (margin * 2);
-
-    if ((safePercent == 0) || waiting)
-      display_obj.tft.fillScreen(TFT_BLACK);
-
-    display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-
-    #ifdef HAS_MINI_SCREEN
-      if ((safePercent == 0) || waiting) {
-        display_obj.tft.setTextSize(1);
-        display_obj.showCenterText(service, 10, true);
-        display_obj.tft.setTextColor(accent, TFT_BLACK);
-        display_obj.showCenterText(waiting ? "VERIFYING" : "UPLOADING", 28, true);
+    TFT_eSPI& tft = display_obj.tft;
+    #if defined(HAS_MINI_SCREEN) || TFT_HEIGHT < 300
+      if (redraw) {
+        tft.fillScreen(TFT_BLACK);
+        tft.setFreeFont(NULL);
+        tft.setTextSize(1);
+        tft.setTextDatum(TC_DATUM);
+        tft.setTextColor(TFT_CYAN, TFT_BLACK);
+        tft.drawString(service, TFT_WIDTH / 2, 5, 2);
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.drawString(String(upload_file_index) + "/" + String(upload_file_total),
+                       TFT_WIDTH / 2, 25, 2);
+        tft.setTextColor(accent, TFT_BLACK);
+        tft.drawString(waiting ? "VERIFYING" : "UPLOADING", TFT_WIDTH / 2, 45, 1);
+        String name = upload_file_name;
+        while (name.length() > 3 && tft.textWidth(name, 1) > TFT_WIDTH - 12) name.remove(0, 1);
+        if (name != upload_file_name) name = "..." + name;
+        tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        tft.drawString(name, TFT_WIDTH / 2, TFT_HEIGHT - 34, 1);
       }
-
-      String percentText = String(safePercent) + "%";
-      display_obj.tft.fillRect(0, 46, TFT_WIDTH, 20, TFT_BLACK);
-      display_obj.tft.setTextSize(2);
-      display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-      display_obj.showCenterText(percentText.c_str(), 48, false, 2);
-
+      tft.fillRect(0, 61, TFT_WIDTH, 30, TFT_BLACK);
+      tft.setTextColor(TFT_WHITE, TFT_BLACK);
+      tft.setTextSize(1);
+      tft.drawString(String(safePercent) + "%", TFT_WIDTH / 2, 64, 4);
       const int barY = TFT_HEIGHT - 18;
-      display_obj.tft.drawRoundRect(barX, barY, barW, 10, 3, TFT_DARKGREY);
-      display_obj.tft.fillRect(barX + 2, barY + 2, barW - 4, 6, TFT_BLACK);
-      display_obj.tft.fillRoundRect(barX + 2, barY + 2,
-                                    ((barW - 4) * safePercent) / 100, 6, 2, accent);
+      tft.fillRect(8, barY, TFT_WIDTH - 16, 10, TFT_DARKGREY);
+      tft.fillRect(10, barY + 2, ((TFT_WIDTH - 20) * safePercent) / 100, 6, accent);
     #else
-      if ((safePercent == 0) || waiting) {
-        display_obj.tft.drawRoundRect(margin, margin, TFT_WIDTH - (margin * 2),
-                                      TFT_HEIGHT - (margin * 2), 10, TFT_DARKGREY);
+      const int panelX = 8;
+      const int panelW = TFT_WIDTH - 16;
+      const int barY = TFT_HEIGHT - 112;
+      if (redraw) {
+        tft.fillScreen(TFT_BLACK);
+        tft.fillRect(panelX, 8, panelW, 38, 0x2104);
+        tft.fillRect(panelX, 8, 3, 38, TFT_CYAN);
+        tft.setFreeFont(MENU_FONT);
+        tft.setTextSize(1);
+        tft.setTextDatum(ML_DATUM);
+        tft.setTextColor(TFT_WHITE, 0x2104);
+        tft.drawString("UPLOAD", panelX + 14, 27);
+        tft.setTextDatum(MR_DATUM);
+        tft.setTextColor(TFT_CYAN, 0x2104);
+        tft.drawString(String(upload_file_index) + "/" + String(upload_file_total),
+                       TFT_WIDTH - 18, 27);
 
-        display_obj.tft.setTextSize(2);
-        display_obj.tft.setTextColor(accent, TFT_BLACK);
-        display_obj.showCenterText(service, TFT_HEIGHT / 6, false, 2);
+        tft.fillRect(panelX, 56, panelW, TFT_HEIGHT - 144, 0x1082);
+        tft.setTextDatum(TC_DATUM);
+        tft.setTextColor(TFT_LIGHTGREY, 0x1082);
+        tft.drawString(service, TFT_WIDTH / 2, 70);
+        tft.setTextColor(accent, 0x1082);
+        tft.drawString(waiting ? "VERIFYING" : "TRANSMITTING", TFT_WIDTH / 2, 102);
+        tft.fillRect(panelX + 12, barY, panelW - 24, 14, TFT_DARKGREY);
 
-        display_obj.tft.setTextSize(1);
-        display_obj.tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-        display_obj.showCenterText(waiting ? "VERIFYING SERVER RESPONSE" : "SECURE LOG UPLOAD",
-                                   TFT_HEIGHT / 3, true);
+        tft.fillRect(panelX, TFT_HEIGHT - 72, panelW, 64, 0x2104);
+        tft.setFreeFont(NULL);
+        tft.setTextSize(1);
+        tft.setTextDatum(TL_DATUM);
+        tft.setTextColor(TFT_CYAN, 0x2104);
+        tft.drawString("SOURCE FILE", panelX + 12, TFT_HEIGHT - 62, 2);
+        String name = upload_file_name;
+        while (name.length() && tft.textWidth(name, 2) > panelW - 24) name.remove(0, 1);
+        if (name != upload_file_name) name = "..." + name;
+        while (name.length() && tft.textWidth(name, 2) > panelW - 24) name.remove(3, 1);
+        tft.setTextColor(TFT_WHITE, 0x2104);
+        tft.drawString(name, panelX + 12, TFT_HEIGHT - 38, 2);
       }
-
-      const int packetY = TFT_HEIGHT / 2;
-      const int packetGap = max(12, TFT_WIDTH / 12);
-      const int packetStart = (TFT_WIDTH / 2) - packetGap;
-      for (uint8_t i = 0; i < 3; i++) {
-        const uint16_t packetColor = (i <= ((safePercent / 10) % 3)) ? accent : TFT_DARKGREY;
-        display_obj.tft.fillCircle(packetStart + (i * packetGap), packetY, 4, packetColor);
-      }
-
-      String percentText = String(safePercent) + "%";
-      display_obj.tft.fillRect(0, (TFT_HEIGHT * 3) / 5, TFT_WIDTH, 20, TFT_BLACK);
-      display_obj.tft.setTextSize(2);
-      display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-      display_obj.showCenterText(percentText.c_str(), (TFT_HEIGHT * 3) / 5, false, 2);
-
-      const int barY = TFT_HEIGHT - 38;
-      display_obj.tft.drawRoundRect(barX, barY, barW, 16, 5, TFT_DARKGREY);
-      display_obj.tft.fillRect(barX + 3, barY + 3, barW - 6, 10, TFT_BLACK);
-      display_obj.tft.fillRoundRect(barX + 3, barY + 3,
-                                    ((barW - 6) * safePercent) / 100, 10, 3, accent);
+      tft.fillRect(panelX + 8, 128, panelW - 16, 58, 0x1082);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextSize(2);
+      tft.setTextDatum(MC_DATUM);
+      tft.setTextColor(TFT_WHITE, 0x1082);
+      tft.drawString(String(safePercent) + "%", TFT_WIDTH / 2, 153);
+      tft.fillRect(panelX + 14, barY + 2, panelW - 28, 10, 0x1082);
+      tft.fillRect(panelX + 14, barY + 2,
+                   ((panelW - 28) * safePercent) / 100, 10, accent);
     #endif
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.setFreeFont(NULL);
+    upload_drawn_percent = safePercent;
+    upload_drawn_waiting = waiting;
+  }
+
+  void WiFiScan::showUploadFailure(const char* service, const String& reason) {
+    TFT_eSPI& tft = display_obj.tft;
+    tft.fillScreen(TFT_BLACK);
+    #if defined(HAS_MINI_SCREEN) || TFT_HEIGHT < 300
+      tft.setFreeFont(NULL);
+      tft.setTextSize(1);
+      tft.setTextDatum(TC_DATUM);
+      tft.setTextColor(TFT_RED, TFT_BLACK);
+      tft.drawString("UPLOAD FAILED", TFT_WIDTH / 2, 5, 2);
+      tft.setTextColor(TFT_WHITE, TFT_BLACK);
+      tft.drawString(service, TFT_WIDTH / 2, 27, 1);
+      String fileName = upload_file_name;
+      while (fileName.length() > 3 && tft.textWidth(fileName, 1) > TFT_WIDTH - 12)
+        fileName.remove(0, 1);
+      if (fileName != upload_file_name) fileName = "..." + fileName;
+      tft.setTextColor(TFT_CYAN, TFT_BLACK);
+      tft.drawString(fileName, TFT_WIDTH / 2, 40, 1);
+      tft.setTextColor(TFT_WHITE, TFT_BLACK);
+      String remaining = reason;
+      for (int y = 56; y < TFT_HEIGHT - 16 && remaining.length(); y += 14) {
+        int count = remaining.length();
+        while (count > 1 && tft.textWidth(remaining.substring(0, count), 1) > TFT_WIDTH - 12) --count;
+        if (count < remaining.length()) {
+          int space = remaining.lastIndexOf(' ', count);
+          if (space > 0) count = space;
+        }
+        String line = remaining.substring(0, count);
+        line.trim();
+        tft.drawString(line, TFT_WIDTH / 2, y, 1);
+        remaining.remove(0, count);
+        remaining.trim();
+      }
+    #else
+      const int x = 8, w = TFT_WIDTH - 16;
+      tft.fillRect(x, 8, w, 42, 0x4000);
+      tft.fillRect(x, 8, 3, 42, TFT_RED);
+      tft.setFreeFont(MENU_FONT);
+      tft.setTextSize(1);
+      tft.setTextDatum(ML_DATUM);
+      tft.setTextColor(TFT_WHITE, 0x4000);
+      tft.drawString("UPLOAD FAILED", x + 14, 29);
+      tft.fillRect(x, 60, w, TFT_HEIGHT - 68, 0x2104);
+      tft.setTextColor(TFT_RED, 0x2104);
+      tft.drawString(service, x + 12, 87);
+      tft.setFreeFont(NULL);
+      String fileName = upload_file_name;
+      while (fileName.length() > 3 && tft.textWidth(fileName, 2) > w - 24)
+        fileName.remove(0, 1);
+      if (fileName != upload_file_name) fileName = "..." + fileName;
+      tft.setTextColor(TFT_CYAN, 0x2104);
+      tft.drawString(fileName, x + 12, 117, 2);
+      tft.setTextColor(TFT_WHITE, 0x2104);
+      String remaining = reason;
+      int y = 148;
+      while (remaining.length() && y < TFT_HEIGHT - 30) {
+        int count = remaining.length();
+        while (count > 1 && tft.textWidth(remaining.substring(0, count), 2) > w - 24) --count;
+        if (count < remaining.length()) {
+          int space = remaining.lastIndexOf(' ', count);
+          if (space > 0) count = space;
+        }
+        String line = remaining.substring(0, count);
+        line.trim();
+        tft.drawString(line, x + 12, y, 2);
+        remaining.remove(0, count);
+        remaining.trim();
+        y += 27;
+      }
+    #endif
+    tft.setTextDatum(TL_DATUM);
+    tft.setFreeFont(NULL);
+    upload_drawn_percent = 255;
+    delay(5000);
+  }
+
+  void WiFiScan::showUploadSummary(uint16_t succeeded, uint16_t failed, uint16_t total) {
+    TFT_eSPI& tft = display_obj.tft;
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(TC_DATUM);
+    #if defined(HAS_MINI_SCREEN) || TFT_HEIGHT < 300
+      tft.setFreeFont(NULL);
+    #else
+      tft.setFreeFont(MENU_FONT);
+    #endif
+    tft.setTextColor(failed ? TFT_YELLOW : TFT_GREEN, TFT_BLACK);
+    tft.drawString(failed ? "UPLOADS COMPLETE" : "UPLOAD COMPLETE", TFT_WIDTH / 2,
+                   TFT_HEIGHT / 4);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    #if defined(HAS_MINI_SCREEN) || TFT_HEIGHT < 300
+      tft.drawString(String(succeeded) + "/" + String(total) + " SENT",
+                     TFT_WIDTH / 2, TFT_HEIGHT / 2);
+    #else
+      tft.drawString(String(succeeded) + "/" + String(total) + " FILES SENT",
+                     TFT_WIDTH / 2, TFT_HEIGHT / 2);
+    #endif
+    if (failed) {
+      tft.setTextColor(TFT_RED, TFT_BLACK);
+      tft.drawString(String(failed) + " FAILED", TFT_WIDTH / 2,
+                     TFT_HEIGHT / 2 + 30);
+    }
+    tft.setTextDatum(TL_DATUM);
+    upload_drawn_percent = 255;
+    delay(failed ? 5000 : 2500);
   }
   #endif
   // GCOVR_EXCL_STOP
@@ -12068,7 +12381,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     return SD.exists(filePath + "." + service);
   }
 
-  void WiFiScan::writeSidecar(String filePath, String service) {
+  bool WiFiScan::writeSidecar(String filePath, String service) {
     String sidecarPath = filePath + "." + service;
     File f = SD.open(sidecarPath, FILE_WRITE);
     if (f) {
@@ -12079,18 +12392,21 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
       #endif
       f.close();
       Serial.println("[UPLOAD] Sidecar written: " + sidecarPath);
+      return true;
     } else {
       Serial.println("[UPLOAD] Could not write sidecar: " + sidecarPath);
+      #ifdef HAS_SCREEN
+      showUploadFailure(service == "wigle" ? "WiGLE" : "WDG WARS",
+                        "Uploaded, but SD marker not saved");
+      #endif
+      return false;
     }
   }
 
   bool WiFiScan::uploadFile(String filePath, bool retry, uint8_t upload_type) {
     #ifdef HAS_SCREEN
-    display_obj.clearScreen();
-    display_obj.showCenterText(String("Uploading " + filePath).c_str(), TFT_HEIGHT / 2, true);
+      if (upload_file_name.isEmpty()) setUploadFileContext(1, 1, filePath);
     #endif
-    delay(1000);
-    
     Serial.println("[UPLOAD] uploadFile: " + filePath +
                 (retry ? " (retry)" : ""));
 
@@ -12105,8 +12421,9 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
         Serial.println("[UPLOAD] Uploading to WiGLE: " + filePath);
         wigle_ok = this->wigleUpload(filePath);
         if (wigle_ok) {
-          this->writeSidecar(filePath, "wigle");
-          Serial.println("[UPLOAD] WiGLE upload succeeded");
+          wigle_ok = this->writeSidecar(filePath, "wigle");
+          Serial.println(wigle_ok ? "[UPLOAD] WiGLE upload succeeded" :
+                                    "[UPLOAD] WiGLE accepted, SD marker failed");
         } else {
           Serial.println("[UPLOAD] WiGLE upload failed");
         }
@@ -12120,8 +12437,9 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
         Serial.println("[UPLOAD] Uploading to WDG Wars: " + filePath);
         wdg_ok = this->wdgwarsUpload(filePath);
         if (wdg_ok) {
-          this->writeSidecar(filePath, "wdg");
-          Serial.println("[UPLOAD] WDG Wars upload succeeded");
+          wdg_ok = this->writeSidecar(filePath, "wdg");
+          Serial.println(wdg_ok ? "[UPLOAD] WDG Wars upload succeeded" :
+                                  "[UPLOAD] WDG Wars accepted, SD marker failed");
         } else {
           Serial.println("[UPLOAD] WDG Wars upload failed");
         }
@@ -12152,8 +12470,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
 
     if (!SD.exists(filePath)) {
       #ifdef HAS_SCREEN
-      display_obj.showCenterText(String(filePath + " not found").c_str(), TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WDG WARS", "File not found");
       #endif
       Serial.println("[WDG] File not found: " + filePath);
       return false;
@@ -12162,9 +12479,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     String apiKey = settings_obj.loadSetting<String>(WDG_KEY_NAME);
     if (apiKey.isEmpty()) {
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("No WDG API key", TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WDG WARS", "No WDG Wars API key");
       #endif
       Serial.println("[WDG] No WDG Wars API key configured");
       return false;
@@ -12173,11 +12488,17 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     File fileToUpload = SD.open(filePath);
     if (!fileToUpload) {
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("Could not open file", TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WDG WARS", "Could not open file");
       #endif
       Serial.println("[WDG] Could not open: " + filePath);
+      return false;
+    }
+
+    if (!fileToUpload.size()) {
+      fileToUpload.close();
+      #ifdef HAS_SCREEN
+      showUploadFailure("WDG WARS", "File is empty");
+      #endif
       return false;
     }
 
@@ -12200,9 +12521,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
       fileToUpload.close();
       client->stop();
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("WDG connect fail", TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WDG WARS", "Could not connect to server");
       #endif
       Serial.println("[WDG] Failed to connect to wdgwars.pl");
       return false;
@@ -12227,6 +12546,9 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
       fileToUpload.close();
       client->stop();
       Serial.println("[WDG] Could not allocate upload buffer");
+      #ifdef HAS_SCREEN
+      showUploadFailure("WDG WARS", "Upload memory unavailable");
+      #endif
       return false;
     }
     size_t totalSent = 0;
@@ -12234,8 +12556,23 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
 
     while (fileToUpload.available()) {
       size_t n = fileToUpload.read(uploadBuffer.data(), uploadBuffer.size());
+      if (!n) {
+        fileToUpload.close();
+        client->stop();
+        #ifdef HAS_SCREEN
+        showUploadFailure("WDG WARS", "Could not read file");
+        #endif
+        return false;
+      }
       totalSent += n;
-      client->write(uploadBuffer.data(), n);
+      if (client->write(uploadBuffer.data(), n) != n) {
+        fileToUpload.close();
+        client->stop();
+        #ifdef HAS_SCREEN
+        showUploadFailure("WDG WARS", "Connection lost while sending");
+        #endif
+        return false;
+      }
       pct = (totalSent * 100) / fileToUpload.size();
       #ifdef HAS_SCREEN
       this->drawUploadProgress("WDG WARS", pct); // GCOVR_EXCL_LINE
@@ -12285,48 +12622,15 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     if (!ok) {
       char errorReason[64];
       if (!extractWdgErrorReason(response.c_str(), errorReason, sizeof(errorReason)))
-        strncpy(errorReason, "Server rejected upload", sizeof(errorReason));
+        strncpy(errorReason, gotAny ? "Server rejected upload" : "No server response", sizeof(errorReason));
       errorReason[sizeof(errorReason) - 1] = '\0';
       Serial.println(response);
 
       #ifdef HAS_SCREEN
-        display_obj.clearScreen();
-        display_obj.tft.setTextSize(1);
-        display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
-        display_obj.showCenterText("WDG Failed", TFT_HEIGHT / 3, true);
-
-        #ifdef HAS_MINI_SCREEN
-          String displayReason = String(errorReason).substring(0, STANDARD_FONT_CHAR_LIMIT);
-          display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-          display_obj.showCenterText(displayReason.c_str(), TFT_HEIGHT / 2, true);
-        #else
-          String displayReason = String(errorReason).substring(0, STANDARD_FONT_CHAR_LIMIT * 2);
-          int splitAt = displayReason.length();
-          if (splitAt > STANDARD_FONT_CHAR_LIMIT) {
-            splitAt = STANDARD_FONT_CHAR_LIMIT;
-            while (splitAt > 0 && displayReason.charAt(splitAt) != ' ')
-              splitAt--;
-            if (splitAt == 0)
-              splitAt = STANDARD_FONT_CHAR_LIMIT;
-          }
-          String firstLine = displayReason.substring(0, splitAt);
-          String secondLine = displayReason.substring(splitAt);
-          secondLine.trim();
-          display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-          display_obj.showCenterText(firstLine.c_str(), TFT_HEIGHT / 2, true);
-          if (!secondLine.isEmpty())
-            display_obj.showCenterText(secondLine.c_str(), TFT_HEIGHT / 2 + TEXT_HEIGHT, true);
-        #endif
-        delay(3000);
+        showUploadFailure("WDG WARS", errorReason);
       #else
         delay(1000);
       #endif
-    } else {
-      #ifdef HAS_SCREEN
-        display_obj.clearScreen();
-        display_obj.showCenterText("WDG OK", TFT_HEIGHT / 2, true);
-      #endif
-      delay(1000);
     }
 
     return ok;
@@ -12344,9 +12648,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
 
     if (!SD.exists(filePath)) {
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText(String(filePath + " not found").c_str(), TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WiGLE", "File not found");
       #endif
       Serial.println("File does not exist: " + filePath);
       return false;
@@ -12355,11 +12657,17 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     File fileToUpload = SD.open(filePath);
     if (!fileToUpload) {
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("Could not open file", TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WiGLE", "Could not open file");
       #endif
       Serial.println("Could not open file: " + filePath);
+      return false;
+    }
+
+    if (!fileToUpload.size()) {
+      fileToUpload.close();
+      #ifdef HAS_SCREEN
+      showUploadFailure("WiGLE", "File is empty");
+      #endif
       return false;
     }
 
@@ -12369,9 +12677,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     if (username.isEmpty() || token.isEmpty()) {
       fileToUpload.close();
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("No wigle creds", TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WiGLE", "No WiGLE credentials");
       #endif
       Serial.println("Missing wigle credentials");
       return false;
@@ -12412,9 +12718,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
       //delete client;
       client->stop();
       #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("Could not connect", TFT_HEIGHT / 2, true);
-      delay(2000);
+      showUploadFailure("WiGLE", "Could not connect to server");
       #endif
       Serial.println("Failed to connected to api.wigle.net");
       return false;
@@ -12447,6 +12751,9 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
       fileToUpload.close();
       client->stop();
       Serial.println("[WIGLE] Could not allocate upload buffer");
+      #ifdef HAS_SCREEN
+      showUploadFailure("WiGLE", "Upload memory unavailable");
+      #endif
       return false;
     }
 
@@ -12457,15 +12764,30 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     size_t totalBytesSent = 0;
     while (fileToUpload.available()) {
       size_t bytesRead = fileToUpload.read(uploadBuffer.data(), uploadBuffer.size());
+      if (!bytesRead) {
+        fileToUpload.close();
+        client->stop();
+        #ifdef HAS_SCREEN
+        showUploadFailure("WiGLE", "Could not read file");
+        #endif
+        return false;
+      }
       totalBytesSent += bytesRead;
       Serial.print("Writing ");
       Serial.print(totalBytesSent);
       Serial.println(" bytes...");
       percent_sent = (totalBytesSent * 100) / fileToUpload.size();
+      if (client->write(uploadBuffer.data(), bytesRead) != bytesRead) {
+        fileToUpload.close();
+        client->stop();
+        #ifdef HAS_SCREEN
+        showUploadFailure("WiGLE", "Connection lost while sending");
+        #endif
+        return false;
+      }
       #ifdef HAS_SCREEN
       this->drawUploadProgress("WiGLE", percent_sent); // GCOVR_EXCL_LINE
       #endif
-      client->write(uploadBuffer.data(), bytesRead);
     }
 
     Serial.println("Uploaded file bytes: " + String(totalBytesSent));
@@ -12518,13 +12840,16 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     Serial.println("[WIGLE] Response: " + respTrunc);
 
     bool ok = response.indexOf("200 OK") >= 0;
-    #ifdef HAS_SCREEN
-    display_obj.clearScreen();
-    display_obj.showCenterText(ok ? "WIGLE OK" : "WIGLE Failed", TFT_HEIGHT / 2, true);
-    #endif
-
-    if (!ok)
+    if (!ok) {
       Serial.println(response);
+      const int lineEnd = response.indexOf('\n');
+      String reason = gotAny ? response.substring(0, lineEnd < 0 ? response.length() : lineEnd) : "No server response";
+      reason.trim();
+      if (reason.isEmpty()) reason = "Server rejected upload";
+      #ifdef HAS_SCREEN
+      showUploadFailure("WiGLE", reason);
+      #endif
+    }
 
     return ok;
   }
@@ -12991,6 +13316,11 @@ void WiFiScan::main(uint32_t currentTime)
       this->channelHop();
     }
     this->packetRateLoop(currentTime);
+  }
+  else if (currentScanMode == BT_ATTACK_BLERP_CHECK) {
+    #ifdef HAS_BT
+      blerp_obj.Loop(currentTime);
+    #endif
   }
   else if (currentScanMode == BT_ATTACK_FINDMY_LIVE) {
     #ifdef HAS_NIMBLE_2

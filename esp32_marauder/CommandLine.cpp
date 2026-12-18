@@ -1,5 +1,6 @@
 #include "CommandLine.h"
 #include "SdStreamProtocol.h"
+#include "BlerpCheck.h"
 #include "mbedtls/base64.h"
 
 // GCOVR_EXCL_START -- serial protocol output depends on Arduino Serial.
@@ -368,6 +369,7 @@ void CommandLine::runCommand(String input) {
       Serial.println(HELP_BT_SPAM_CMD);
       Serial.println(HELP_BT_FINDMY_CMD);
       Serial.println(HELP_BT_SPOOFAT_CMD);
+      Serial.println(HELP_BT_BLERP_CMD);
       Serial.println(HELP_BT_SKIM_CMD);
     #endif
     Serial.println(HELP_BRIGHTNESS_CMD);
@@ -776,19 +778,46 @@ void CommandLine::runCommand(String input) {
         upload_dest = BOTH_UPLOAD;
 
       if (upload_dest > -1) {
+        #ifdef HAS_SCREEN
+        wifi_scan_obj.setUploadFileContext(0, 0, "");
+        #endif
+        if (!sd_obj.supported || !sd_obj.sd_files) {
+          Serial.println(F("SD card not available"));
+          #ifdef HAS_SCREEN
+          wifi_scan_obj.showUploadFailure("UPLOAD", "SD card not available");
+          #endif
+          return;
+        }
         if (!wifi_scan_obj.joinSavedWiFi(false)) {
           Serial.println(F("Failed to connect to saved WiFi"));
+          #ifdef HAS_SCREEN
+          wifi_scan_obj.showUploadFailure("UPLOAD", "Could not connect to WiFi");
+          #endif
           return;
         }
         delay(1000);
+        uint16_t total = 0;
+        for (int i = 0; i < sd_obj.sd_files->size(); i++) {
+          const String name = sd_obj.sd_files->get(i);
+          if ((name.startsWith("wardrive_") || name.startsWith("wigle-")) &&
+              !name.endsWith(".wigle") && !name.endsWith(".wdg") && !name.endsWith(".gpx"))
+            ++total;
+        }
+        uint16_t current = 0;
+        uint16_t succeeded = 0;
         for (int i = 0; i < sd_obj.sd_files->size(); i++) {
           if (sd_obj.sd_files->get(i).startsWith("wardrive_") || sd_obj.sd_files->get(i).startsWith("wigle-")) {
             if (!sd_obj.sd_files->get(i).endsWith(".wigle") && !sd_obj.sd_files->get(i).endsWith(".wdg") && !sd_obj.sd_files->get(i).endsWith(".gpx")) {
+              ++current;
+              #ifdef HAS_SCREEN
+              wifi_scan_obj.setUploadFileContext(current, total, sd_obj.sd_files->get(i));
+              #endif
               Serial.println("Uploading " + sd_obj.sd_files->get(i) + "...");
               if (wifi_scan_obj.uploadFile("/" + sd_obj.sd_files->get(i), true, upload_dest)) {
                 Serial.println("Upload OK");
+                ++succeeded;
               } else {
-                Serial.println("WiGLE failed");
+                Serial.println("Upload failed");
               }
             }
           }
@@ -796,6 +825,11 @@ void CommandLine::runCommand(String input) {
         WiFi.disconnect(true);
         delay(100);
         wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+
+        #ifdef HAS_SCREEN
+        if (total) wifi_scan_obj.showUploadSummary(succeeded, total - succeeded, total);
+        else wifi_scan_obj.showUploadFailure("UPLOAD", "No wardrive logs found");
+        #endif
 
         Serial.println("Upload complete");
       }
@@ -1474,6 +1508,33 @@ void CommandLine::runCommand(String input) {
         // General bluetooth sniff
         else {
           this->startScanFromCLI(BT_SCAN_ALL, TFT_GREEN, "Bluetooth scan");
+        }
+      #else
+        Serial.println(F("Bluetooth not supported"));
+      #endif
+    }
+    else if (cmd_args.get(0) == BT_BLERP_CMD) {
+      #ifdef HAS_BT
+        int blerp_sw = this->argSearch(&cmd_args, "-t");
+        if (this->argSearch(&cmd_args, "-s") != -1) {
+          blerp_obj.SetSweepSaved(true);
+          this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP saved sweep");
+        }
+        else if (blerp_sw != -1) {
+          int blerp_index = cmd_args.get(blerp_sw + 1).toInt();
+          if ((blerp_index >= 0) && (blerp_index < ble_devices->size())) {
+            const BleDevice& target = ble_devices->get(blerp_index);
+            blerp_obj.SetSingleTarget(target.mac,
+                                      target.name.length() ? target.name : macToString(target.mac));
+            this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP check");
+          }
+          else {
+            Serial.println(F("Invalid device index"));
+            return;
+          }
+        }
+        else {
+          this->startScanFromCLI(BT_ATTACK_BLERP_CHECK, TFT_ORANGE, "BLERP check");
         }
       #else
         Serial.println(F("Bluetooth not supported"));

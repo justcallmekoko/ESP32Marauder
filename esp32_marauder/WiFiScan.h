@@ -10,6 +10,7 @@
 #include "RemoteIdDecoder.h"
 #include "WigleFormat.h"
 #include "BeaconFrame.h"
+#include "BlerpVerdict.h"
 
 #include <ArduinoJson.h>
 #include <algorithm>
@@ -183,6 +184,7 @@
 #define REMOTE_ID_SCAN_ALL 87
 #define REMOTE_ID_SCAN_TARGET 88
 #define WIFI_SCAN_CSI_MOTION 89
+#define BT_ATTACK_BLERP_CHECK 90
 
 #define WIFI_ATTACK_FUNNY_BEACON 99 
 
@@ -380,6 +382,7 @@ struct BleDevice {
   int      rssi     = -128;
   uint32_t last_seen_ms = 0;
   bool     is_ibeacon = false;
+  marauder::BlerpRiskLevel blerp_level = marauder::BlerpRiskLevel::UNTESTED;
   marauder::IBeaconPayload ibeacon;
 };
 
@@ -503,6 +506,19 @@ class WiFiScan
     bool scan_complete = false;
 
     uint8_t wardrive_channel_index = 0;
+    uint16_t wardrive_cycle_counts[178] = {};
+    uint16_t wardrive_display_counts[178] = {};
+    uint16_t wardrive_weight_counts[178] = {};
+    uint8_t wardrive_cycles = 0;
+    bool wardrive_calibration = true;
+    uint32_t wardrive_wifi_24 = 0;
+    uint32_t wardrive_wifi_5 = 0;
+    struct WardriveRecent {
+      char name[23] = {};
+      int16_t rssi = -127;
+      uint8_t kind = 0;
+    } wardrive_recent[5];
+    portMUX_TYPE wardrive_recent_mux = portMUX_INITIALIZER_UNLOCKED;
     GeofenceConfig geofences[MAX_GEOFENCES];
     bool geofence_paused = false;
     uint32_t last_geofence_check = 0;
@@ -796,10 +812,15 @@ class WiFiScan
 
     bool wigleUpload(String filePath);
     bool wdgwarsUpload(String filePath);
-    void writeSidecar(String filePath, String service);
+    bool writeSidecar(String filePath, String service);
     bool sidecarExists(String filePath, String service); 
     #ifdef HAS_SCREEN
       void drawUploadProgress(const char* service, uint8_t percent, bool waiting = false);
+      uint16_t upload_file_index = 1;
+      uint16_t upload_file_total = 1;
+      String upload_file_name;
+      uint8_t upload_drawn_percent = 255;
+      bool upload_drawn_waiting = false;
     #endif
 
     void runFoxHunt(uint32_t currentTime);
@@ -920,6 +941,7 @@ class WiFiScan
 
 
   public:
+    void recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind);
     struct FoxHuntTarget {
       uint8_t mac[6] = {};
       String name = "";
@@ -1126,6 +1148,11 @@ class WiFiScan
     wifi_config_t ap_config;
 
     bool uploadFile(String filePath, bool retry = false, uint8_t upload_type = WIGLE_UPLOAD);
+    #if defined(HAS_DIRECT_UPLOAD) && defined(HAS_SCREEN)
+      void setUploadFileContext(uint16_t index, uint16_t total, const String& name);
+      void showUploadFailure(const char* service, const String& reason);
+      void showUploadSummary(uint16_t succeeded, uint16_t failed, uint16_t total);
+    #endif
     String checkEmptyProbe(String essid);
     bool checkFlockOUI(const uint8_t mac[6]);
     bool checkFlockWiFiOUI(const uint8_t mac[6]);
