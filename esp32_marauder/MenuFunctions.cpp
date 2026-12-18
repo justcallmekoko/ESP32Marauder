@@ -2634,6 +2634,13 @@ void MenuFunctions::RunSetup()
     }
   }
 
+  #if defined(HAS_TOUCH) && defined(HAS_ILI9341) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
+    this->addNodes(&settingsMenu, "Calibrate Touch", TFTCYAN, SETTINGS, [this]() {
+      display_obj.calibrateTouch();
+      this->changeMenu(&settingsMenu, true);
+    });
+  #endif
+
   Serial.println("Finished settings nodes");
 
   // Specific setting menu
