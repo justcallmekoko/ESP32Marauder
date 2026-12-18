@@ -778,19 +778,46 @@ void CommandLine::runCommand(String input) {
         upload_dest = BOTH_UPLOAD;
 
       if (upload_dest > -1) {
+        #ifdef HAS_SCREEN
+        wifi_scan_obj.setUploadFileContext(0, 0, "");
+        #endif
+        if (!sd_obj.supported || !sd_obj.sd_files) {
+          Serial.println(F("SD card not available"));
+          #ifdef HAS_SCREEN
+          wifi_scan_obj.showUploadFailure("UPLOAD", "SD card not available");
+          #endif
+          return;
+        }
         if (!wifi_scan_obj.joinSavedWiFi(false)) {
           Serial.println(F("Failed to connect to saved WiFi"));
+          #ifdef HAS_SCREEN
+          wifi_scan_obj.showUploadFailure("UPLOAD", "Could not connect to WiFi");
+          #endif
           return;
         }
         delay(1000);
+        uint16_t total = 0;
+        for (int i = 0; i < sd_obj.sd_files->size(); i++) {
+          const String name = sd_obj.sd_files->get(i);
+          if ((name.startsWith("wardrive_") || name.startsWith("wigle-")) &&
+              !name.endsWith(".wigle") && !name.endsWith(".wdg") && !name.endsWith(".gpx"))
+            ++total;
+        }
+        uint16_t current = 0;
+        uint16_t succeeded = 0;
         for (int i = 0; i < sd_obj.sd_files->size(); i++) {
           if (sd_obj.sd_files->get(i).startsWith("wardrive_") || sd_obj.sd_files->get(i).startsWith("wigle-")) {
             if (!sd_obj.sd_files->get(i).endsWith(".wigle") && !sd_obj.sd_files->get(i).endsWith(".wdg") && !sd_obj.sd_files->get(i).endsWith(".gpx")) {
+              ++current;
+              #ifdef HAS_SCREEN
+              wifi_scan_obj.setUploadFileContext(current, total, sd_obj.sd_files->get(i));
+              #endif
               Serial.println("Uploading " + sd_obj.sd_files->get(i) + "...");
               if (wifi_scan_obj.uploadFile("/" + sd_obj.sd_files->get(i), true, upload_dest)) {
                 Serial.println("Upload OK");
+                ++succeeded;
               } else {
-                Serial.println("WiGLE failed");
+                Serial.println("Upload failed");
               }
             }
           }
@@ -798,6 +825,11 @@ void CommandLine::runCommand(String input) {
         WiFi.disconnect(true);
         delay(100);
         wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+
+        #ifdef HAS_SCREEN
+        if (total) wifi_scan_obj.showUploadSummary(succeeded, total - succeeded, total);
+        else wifi_scan_obj.showUploadFailure("UPLOAD", "No wardrive logs found");
+        #endif
 
         Serial.println("Upload complete");
       }
