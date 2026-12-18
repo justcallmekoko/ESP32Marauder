@@ -18,7 +18,7 @@ PROBE_MAGIC = b"PRB1"
 PROBE_RECORD = struct.Struct("<Iii6sbBB24s")
 RELATIONSHIP_MAGIC = b"REL1"
 RELATIONSHIP_RECORD = struct.Struct("<6s6s")
-TYPE_NAMES = {"a": "access-point", "s": "station", "b": "ble", "d": "deauth"}
+TYPE_NAMES = {"a": "access-point", "s": "station", "b": "ble", "d": "deauth", "i": "ibeacon"}
 GPS_COORDINATE_SCALE = 1_000_000
 
 
@@ -241,6 +241,7 @@ main{{max-width:1100px;margin:auto;padding:28px}} h1{{letter-spacing:.12em;margi
 <div class="card"><div class="value">{counts['access-point']}</div><div class="label">Access points</div></div>
 <div class="card"><div class="value">{counts['station']}</div><div class="label">Stations</div></div>
 <div class="card"><div class="value">{counts['ble']}</div><div class="label">BLE devices</div></div>
+<div class="card"><div class="value">{counts['ibeacon']}</div><div class="label">iBeacon devices</div></div>
 <div class="card"><div class="value">{probe_count}</div><div class="label">Probe requests</div></div>
 <div class="card"><div class="value">{deauth_count}</div><div class="label">Deauth frames</div></div>
 <div class="card"><div class="value">{repeat_count}</div><div class="label">Changed / returned</div></div>
