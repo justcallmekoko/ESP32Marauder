@@ -812,10 +812,15 @@ class WiFiScan
 
     bool wigleUpload(String filePath);
     bool wdgwarsUpload(String filePath);
-    void writeSidecar(String filePath, String service);
+    bool writeSidecar(String filePath, String service);
     bool sidecarExists(String filePath, String service); 
     #ifdef HAS_SCREEN
       void drawUploadProgress(const char* service, uint8_t percent, bool waiting = false);
+      uint16_t upload_file_index = 1;
+      uint16_t upload_file_total = 1;
+      String upload_file_name;
+      uint8_t upload_drawn_percent = 255;
+      bool upload_drawn_waiting = false;
     #endif
 
     void runFoxHunt(uint32_t currentTime);
@@ -1143,6 +1148,11 @@ class WiFiScan
     wifi_config_t ap_config;
 
     bool uploadFile(String filePath, bool retry = false, uint8_t upload_type = WIGLE_UPLOAD);
+    #if defined(HAS_DIRECT_UPLOAD) && defined(HAS_SCREEN)
+      void setUploadFileContext(uint16_t index, uint16_t total, const String& name);
+      void showUploadFailure(const char* service, const String& reason);
+      void showUploadSummary(uint16_t succeeded, uint16_t failed, uint16_t total);
+    #endif
     String checkEmptyProbe(String essid);
     bool checkFlockOUI(const uint8_t mac[6]);
     bool checkFlockWiFiOUI(const uint8_t mac[6]);
