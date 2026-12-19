@@ -15,6 +15,9 @@
 #include "UploadStreamBuffer.h"
 #include "CensorText.h"
 #include "lang_var.h"
+#ifdef HAS_DIRECT_UPLOAD
+#include "WardrivePlatformStats.h"
+#endif
 #include <esp_ota_ops.h>
 
 #ifdef HAS_PSRAM
@@ -12403,6 +12406,66 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     }
   }
 
+  void WiFiScan::beginPlatformStatsBatch() {
+    platform_stats_batch = true;
+    pending_platform_stats = 0;
+  }
+
+  void WiFiScan::refreshPlatformStats(uint8_t service) {
+    if (platform_stats_batch) {
+      pending_platform_stats |= 1u << service;
+      return;
+    }
+    String error;
+    if (!WardrivePlatformStats::fetch(service == WIGLE_UPLOAD ? WardrivePlatformStats::WIGLE :
+                                     WardrivePlatformStats::WDGWARS, error)) {
+      Serial.println("[STATS] Refresh failed: " + error);
+      #ifdef HAS_SCREEN
+        TFT_eSPI& tft = display_obj.tft;
+        tft.fillScreen(TFT_BLACK);
+        const uint16_t panel = tft.color565(27, 32, 39);
+        tft.fillRoundRect(4, TFT_HEIGHT / 4, TFT_WIDTH - 8, TFT_HEIGHT / 2, 3, panel);
+        tft.setTextSize(1);
+        tft.setTextDatum(TC_DATUM);
+        #if defined(HAS_MINI_SCREEN) || TFT_HEIGHT < 300
+          tft.setFreeFont(NULL);
+        #else
+          tft.setFreeFont(MENU_FONT);
+        #endif
+        tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+        tft.drawString("STATS NOT UPDATED", TFT_WIDTH / 2, 7, 1);
+        tft.setTextColor(TFT_CYAN, panel);
+        tft.drawString(service == WIGLE_UPLOAD ? "WiGLE" : "WDG WARS", TFT_WIDTH / 2,
+                       TFT_HEIGHT / 4 + 8, 1);
+        tft.setFreeFont(NULL);
+        tft.setTextDatum(TL_DATUM);
+        tft.setTextColor(TFT_WHITE, panel);
+        tft.setTextWrap(true);
+        tft.setCursor(10, TFT_HEIGHT / 2 - 7);
+        tft.print(error);
+        tft.setTextWrap(false);
+        tft.setTextDatum(TC_DATUM);
+        tft.setTextColor(TFT_GREEN, TFT_BLACK);
+        tft.drawString("UPLOAD SENT", TFT_WIDTH / 2, TFT_HEIGHT - 18, 1);
+        tft.setTextDatum(TL_DATUM);
+        delay(5000);
+      #endif
+    }
+  }
+
+  void WiFiScan::finishPlatformStatsBatch() {
+    const uint8_t pending = pending_platform_stats;
+    pending_platform_stats = 0;
+    platform_stats_batch = false;
+    if (!pending) return;
+    #ifdef HAS_SCREEN
+      display_obj.clearScreen();
+      display_obj.showCenterText("Syncing stats...", TFT_HEIGHT / 2, true);
+    #endif
+    if (pending & 1u) refreshPlatformStats(WIGLE_UPLOAD);
+    if (pending & 2u) refreshPlatformStats(WDG_UPLOAD);
+  }
+
   bool WiFiScan::uploadFile(String filePath, bool retry, uint8_t upload_type) {
     #ifdef HAS_SCREEN
       if (upload_file_name.isEmpty()) setUploadFileContext(1, 1, filePath);
@@ -12422,6 +12485,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
         wigle_ok = this->wigleUpload(filePath);
         if (wigle_ok) {
           wigle_ok = this->writeSidecar(filePath, "wigle");
+          this->refreshPlatformStats(WIGLE_UPLOAD);
           Serial.println(wigle_ok ? "[UPLOAD] WiGLE upload succeeded" :
                                     "[UPLOAD] WiGLE accepted, SD marker failed");
         } else {
@@ -12438,6 +12502,7 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
         wdg_ok = this->wdgwarsUpload(filePath);
         if (wdg_ok) {
           wdg_ok = this->writeSidecar(filePath, "wdg");
+          this->refreshPlatformStats(WDG_UPLOAD);
           Serial.println(wdg_ok ? "[UPLOAD] WDG Wars upload succeeded" :
                                   "[UPLOAD] WDG Wars accepted, SD marker failed");
         } else {

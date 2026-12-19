@@ -805,6 +805,7 @@ void CommandLine::runCommand(String input) {
         }
         uint16_t current = 0;
         uint16_t succeeded = 0;
+        wifi_scan_obj.beginPlatformStatsBatch();
         for (int i = 0; i < sd_obj.sd_files->size(); i++) {
           if (sd_obj.sd_files->get(i).startsWith("wardrive_") || sd_obj.sd_files->get(i).startsWith("wigle-")) {
             if (!sd_obj.sd_files->get(i).endsWith(".wigle") && !sd_obj.sd_files->get(i).endsWith(".wdg") && !sd_obj.sd_files->get(i).endsWith(".gpx")) {
@@ -822,6 +823,7 @@ void CommandLine::runCommand(String input) {
             }
           }
         }
+        wifi_scan_obj.finishPlatformStatsBatch();
         WiFi.disconnect(true);
         delay(100);
         wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);

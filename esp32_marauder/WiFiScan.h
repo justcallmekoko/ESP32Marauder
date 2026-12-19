@@ -399,6 +399,11 @@ enum class MacSortMode : uint8_t {
 class WiFiScan
 {
   private:
+    #ifdef HAS_DIRECT_UPLOAD
+      bool platform_stats_batch = false;
+      uint8_t pending_platform_stats = 0;
+      void refreshPlatformStats(uint8_t service);
+    #endif
 #ifdef HAS_PSRAM
     static constexpr size_t REMOTE_ID_CAPACITY = 24;
 #else
@@ -1217,6 +1222,10 @@ class WiFiScan
     bool scanning();
     bool joinWiFi(String ssid, String password, bool gui = true, bool save_credential = true);
     bool joinSavedWiFi(bool gui = true);
+    #ifdef HAS_DIRECT_UPLOAD
+      void beginPlatformStatsBatch();
+      void finishPlatformStatsBatch();
+    #endif
     void reloadGeofences();
     bool isGeofencePaused() const { return geofence_paused; }
     bool hasPendingWifiCredential() const;

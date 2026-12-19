@@ -5,6 +5,9 @@
 #include "OwnedListLifecycle.h"
 #include "CensorText.h"
 #include "lang_var.h"
+#ifdef HAS_DIRECT_UPLOAD
+#include "WardrivePlatformStats.h"
+#endif
 #if defined(HAS_CSI_MOTION)
   #include "CsiMotionMonitor.h"
 #endif
@@ -40,6 +43,41 @@ String screenMac(String value) {
 String screenIdentifier(const String& value) {
   return CensorText::looksLikeMac(value.c_str()) ? screenMac(value) : screenName(value);
 }
+
+#ifdef HAS_DIRECT_UPLOAD
+String fetchPlatformStatsWithSavedWifi(int8_t site) {
+  if (settings_obj.getSavedWifiCount() == 0) return "No saved WiFi";
+  if (!wifi_scan_obj.joinSavedWiFi(true)) {
+    WiFi.disconnect(true);
+    wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+    return "Saved WiFi failed";
+  }
+  display_obj.clearScreen();
+  display_obj.showCenterText("Fetching stats...", TFT_HEIGHT / 2, true);
+  String wigleError, wdgError;
+  if (site < 0) WardrivePlatformStats::fetchBoth(wigleError, wdgError);
+  else if (site == WardrivePlatformStats::WIGLE)
+    WardrivePlatformStats::fetch(WardrivePlatformStats::WIGLE, wigleError);
+  else WardrivePlatformStats::fetch(WardrivePlatformStats::WDGWARS, wdgError);
+  WiFi.disconnect(true);
+  delay(100);
+  wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+  if (wigleError.length() && wdgError.length()) return "WiGLE: " + wigleError + " / WDG: " + wdgError;
+  return wigleError.length() ? "WiGLE: " + wigleError :
+         wdgError.length() ? "WDG: " + wdgError : "";
+}
+
+void showPlatformStatsError(const String& error) {
+  if (!error.length()) return;
+  display_obj.clearScreen();
+  display_obj.tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  display_obj.tft.setTextWrap(true);
+  display_obj.tft.setCursor(3, TFT_HEIGHT / 3);
+  display_obj.tft.println(error);
+  display_obj.tft.setTextWrap(false);
+  delay(5000);
+}
+#endif
 
 bool parseGeofenceNumber(const String& value, double& parsed) {
   char* end = nullptr;
@@ -180,6 +218,13 @@ void MenuFunctions::buttonNotSelected(int b, int x) {
   // Ensure b is within valid button index range
   b = (x - menu_start_index) % BUTTON_SCREEN_LIMIT;
 
+  #ifdef HAS_DIRECT_UPLOAD
+  if (current_menu == &wardriveStatsDetailMenu) {
+    drawWardriveStatsRow(b, x, false);
+    return;
+  }
+  #endif
+
   #ifdef HAS_MINI_SCREEN
     this->drawMiniMenuButton(b, x, false);
   #endif
@@ -209,6 +254,13 @@ void MenuFunctions::buttonSelected(int b, int x, uint16_t text_offset) {
 
   // Ensure b is within valid button index range
   b = (x - menu_start_index) % BUTTON_SCREEN_LIMIT;
+
+  #ifdef HAS_DIRECT_UPLOAD
+  if (current_menu == &wardriveStatsDetailMenu) {
+    drawWardriveStatsRow(b, x, true);
+    return;
+  }
+  #endif
 
   uint16_t color = this->getColor(current_menu->list->get(x).color);
 
@@ -1934,6 +1986,7 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
     uint16_t succeeded = 0;
     uint16_t failed = 0;
     uint16_t current = 0;
+    wifi_scan_obj.beginPlatformStatsBatch();
     const int fileCount = batch ? sd_obj.sd_files->size() : 1;
     for (int i = 0; i < fileCount; ++i) {
       const String name = batch ? sd_obj.sd_files->get(i) : sd_obj.selected_file_name;
@@ -1944,10 +1997,135 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
       if (wifi_scan_obj.uploadFile("/" + name, true, upload_type)) ++succeeded;
       else ++failed;
     }
+    wifi_scan_obj.finishPlatformStatsBatch();
     WiFi.disconnect(true);
     delay(100);
     wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
     wifi_scan_obj.showUploadSummary(succeeded, failed, total);
+  }
+
+  void MenuFunctions::drawWardriveStatsRow(int row, int index, bool selected) {
+    if (index < 0 || index >= wardriveStatsDetailMenu.list->size()) return;
+    TFT_eSPI& tft = display_obj.tft;
+    const int16_t x = KEY_X - KEY_W / 2;
+    const int16_t y = KEY_Y + row * (KEY_H + KEY_SPACING_Y) - KEY_H / 2
+      #if defined(HAS_MINI_SCREEN) && !defined(MARAUDER_POOM)
+      - 4
+      #endif
+      ;
+    const uint16_t panel = tft.color565(27, 32, 39);
+    const uint16_t accent = wardriveStatsSite == WardrivePlatformStats::WIGLE ? TFT_CYAN : TFT_GREEN;
+    tft.fillRoundRect(x, y, KEY_W, KEY_H, 3, panel);
+    if (selected) tft.drawRoundRect(x, y, KEY_W, KEY_H, 3, accent);
+    String line = wardriveStatsDetailMenu.list->get(index).name;
+    int separator = line.indexOf('|');
+    String label = separator < 0 ? line : line.substring(0, separator);
+    String value = separator < 0 ? "" : line.substring(separator + 1);
+    tft.setTextSize(1);
+    tft.setTextWrap(false);
+    tft.setTextDatum(TL_DATUM);
+    #ifdef HAS_MINI_SCREEN
+      tft.setFreeFont(NULL);
+      bool clipped = false;
+      while (value.length() > 1 && (tft.textWidth(label, 1) + tft.textWidth(value + "~", 1) > KEY_W - 12)) {
+        value.remove(value.length() - 1);
+        clipped = true;
+      }
+      if (clipped) value += "~";
+      tft.setTextColor(accent, panel);
+      tft.drawString(label, x + 4, y + 2, 1);
+      tft.setTextColor(TFT_WHITE, panel);
+      tft.setTextDatum(TR_DATUM);
+      tft.drawString(value, x + KEY_W - 4, y + 2, 1);
+    #else
+      tft.setFreeFont(MENU_FONT);
+      bool clipped = false;
+      while (value.length() > 1 && (tft.textWidth(label, 1) + tft.textWidth(value + "~", 1) > KEY_W - 20)) {
+        value.remove(value.length() - 1);
+        clipped = true;
+      }
+      if (clipped) value += "~";
+      tft.setTextColor(accent, panel);
+      tft.drawString(label, x + 8, y + 5, 1);
+      tft.setTextColor(TFT_WHITE, panel);
+      tft.setTextDatum(TR_DATUM);
+      tft.drawString(value, x + KEY_W - 8, y + 5, 1);
+    #endif
+    tft.setTextDatum(TL_DATUM);
+    tft.setFreeFont(NULL);
+  }
+
+  void MenuFunctions::buildWardriveStatsDetail(uint8_t site) {
+    wardriveStatsSite = site;
+    wardriveStatsDetailMenu.list->clear();
+    wardriveStatsDetailMenu.name = site == WardrivePlatformStats::WIGLE ? "WIGLE STATS" : "WDG WARS STATS";
+    wardriveStatsDetailMenu.parentMenu = &wardriveStatsMenu;
+    this->addNodes(&wardriveStatsDetailMenu, "Back", TFTLIGHTGREY, 255, [this]() {
+      this->changeMenu(&wardriveStatsMenu, true);
+    });
+    DynamicJsonDocument cache(4096);
+    WardrivePlatformStats::load(cache);
+    JsonVariantConst data = cache[site == WardrivePlatformStats::WIGLE ? "wigle" : "wdgwars"];
+    if (data.isNull()) {
+      this->addNodes(&wardriveStatsDetailMenu, "No saved stats", TFTYELLOW, 255, []() {});
+    } else {
+      String user = screenName(data["user"] | "");
+      if (user.length()) this->addNodes(&wardriveStatsDetailMenu, ("USER|" + user).c_str(), TFTCYAN, 255, []() {});
+      String asOf = data["as_of"] | "";
+      if (asOf.length()) this->addNodes(&wardriveStatsDetailMenu, ("AS OF|" + asOf).c_str(), TFTCYAN, 255, []() {});
+      auto addCount = [this, data](const char* label, const char* key, bool abbreviate = true) {
+        uint32_t number = data[key].as<uint32_t>();
+        String value = abbreviate ? WardrivePlatformStats::compact(number) : String(number);
+        this->addNodes(&wardriveStatsDetailMenu, (String(label) + "|" + value).c_str(), TFTCYAN, 255, []() {});
+      };
+      if (site == WardrivePlatformStats::WIGLE) {
+        addCount("WI-FI GPS", "wifi");
+        if (!data["week_growth"].isNull()) {
+          String growthLabel = data["growth_days"].as<int32_t>() == 7 ? "THIS WEEK" :
+                               String("IN ") + String(data["growth_days"].as<int32_t>()) + " DAYS";
+          addCount(growthLabel.c_str(), "week_growth");
+        }
+        addCount("WORLD RANK", "rank", false);
+        addCount("MONTH RANK", "month_rank", false);
+        if (data["prev_rank"].as<uint32_t>() && data["rank"].as<uint32_t>())
+          this->addNodes(&wardriveStatsDetailMenu,
+            (String("WORLD MOVE|") + String(static_cast<int32_t>(data["prev_rank"].as<uint32_t>()) - static_cast<int32_t>(data["rank"].as<uint32_t>()))).c_str(),
+            TFTCYAN, 255, []() {});
+        if (data["prev_month_rank"].as<uint32_t>() && data["month_rank"].as<uint32_t>())
+          this->addNodes(&wardriveStatsDetailMenu,
+            (String("MONTH MOVE|") + String(static_cast<int32_t>(data["prev_month_rank"].as<uint32_t>()) - static_cast<int32_t>(data["month_rank"].as<uint32_t>()))).c_str(),
+            TFTCYAN, 255, []() {});
+        addCount("BLUETOOTH", "bluetooth");
+        addCount("CELL TOWERS", "cell");
+        addCount("THIS MONTH", "month", false);
+        addCount("LAST MONTH", "last_month", false);
+        addCount("SIGHTINGS", "sightings");
+        addCount("ALL WI-FI", "wifi_all");
+      } else {
+        addCount("TOTAL FOUND", "total");
+        if (!data["week_growth"].isNull()) {
+          String growthLabel = data["growth_days"].as<int32_t>() == 7 ? "THIS WEEK" :
+                               String("IN ") + String(data["growth_days"].as<int32_t>()) + " DAYS";
+          addCount(growthLabel.c_str(), "week_growth");
+        }
+        String gang = screenName(data["gang"] | "");
+        if (gang.length()) this->addNodes(&wardriveStatsDetailMenu, ("GANG|" + gang).c_str(), TFTCYAN, 255, []() {});
+        addCount("WORLD RANK", "rank", false);
+        addCount("LEVEL", "level", false);
+        addCount("WI-FI", "wifi");
+        addCount("BLUETOOTH", "ble");
+        addCount("AIRCRAFT", "aircraft");
+        addCount("MESH", "mesh");
+        addCount("BADGES", "badges", false);
+        addCount("NEW TODAY", "new_used", false);
+        addCount("DAILY LIMIT", "new_cap", false);
+      }
+    }
+    this->addNodes(&wardriveStatsDetailMenu, "Fetch stats", TFTGREEN, 255, [this]() {
+      showPlatformStatsError(fetchPlatformStatsWithSavedWifi(wardriveStatsSite));
+      buildWardriveStatsDetail(wardriveStatsSite);
+    });
+    this->changeMenu(&wardriveStatsDetailMenu, true);
   }
 
   void MenuFunctions::buildUploadFileMenu() {
@@ -1963,6 +2141,11 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
 
       this->addNodes(&uploadLogsMenu, "Back", TFTLIGHTGREY, 0, [this]() {
         this->changeMenu(uploadLogsMenu.parentMenu, true);
+      });
+
+      this->addNodes(&uploadLogsMenu, "Wardrive Stats", TFTCYAN, 0, [this]() {
+        wardriveStatsMenu.parentMenu = &uploadLogsMenu;
+        this->changeMenu(&wardriveStatsMenu, true);
       });
 
       this->addNodes(&uploadLogsMenu, "Delete Wardrive Logs", TFTORANGE, 0, [this]() {
@@ -2400,6 +2583,8 @@ void MenuFunctions::RunSetup()
 
   #ifdef HAS_DIRECT_UPLOAD
     uploadLogsMenu.list = new LinkedList<MenuNode>();
+    wardriveStatsMenu.list = new LinkedList<MenuNode>();
+    wardriveStatsDetailMenu.list = new LinkedList<MenuNode>();
     uploadAllMenu.list = new LinkedList<MenuNode>();
     deleteAllMenu.list = new LinkedList<MenuNode>();
     actionMenu.list = new LinkedList<MenuNode>();
@@ -2472,6 +2657,8 @@ void MenuFunctions::RunSetup()
 
   #ifdef HAS_DIRECT_UPLOAD
     uploadLogsMenu.name = "Upload Logs";
+    wardriveStatsMenu.name = "PLATFORM STATS";
+    wardriveStatsDetailMenu.name = "STATS";
     uploadAllMenu.name = "Upload All?";
     deleteAllMenu.name = "Delete All?";
     actionMenu.name = "Destination";
@@ -3642,7 +3829,7 @@ void MenuFunctions::buildWiFiGeneralMenu()
     &wifiStationMenu, &ssidsMenu, &setMacMenu, &genAPMacMenu,
     &generateSSIDsMenu
     #ifdef HAS_DIRECT_UPLOAD
-      , &uploadAllMenu, &deleteAllMenu, &actionMenu
+      , &uploadAllMenu, &deleteAllMenu, &actionMenu, &wardriveStatsMenu
     #endif
   };
   constexpr size_t dependent_count = sizeof(dependent_menus) / sizeof(dependent_menus[0]);
@@ -4120,6 +4307,26 @@ void MenuFunctions::buildWiFiGeneralMenu()
       this->buildUploadFileMenu();
 
       this->changeMenu(&uploadLogsMenu, true);
+    });
+
+    this->addNodes(&wifiGeneralMenu, "Wardrive Stats", TFTCYAN, 255, [this]() {
+      wardriveStatsMenu.parentMenu = &wifiGeneralMenu;
+      this->changeMenu(&wardriveStatsMenu, true);
+    });
+
+    wardriveStatsMenu.parentMenu = &wifiGeneralMenu;
+    this->addNodes(&wardriveStatsMenu, "Back", TFTLIGHTGREY, 255, [this]() {
+      this->changeMenu(wardriveStatsMenu.parentMenu, true);
+    });
+    this->addNodes(&wardriveStatsMenu, "WiGLE Stats", TFTCYAN, 255, [this]() {
+      this->buildWardriveStatsDetail(WardrivePlatformStats::WIGLE);
+    });
+    this->addNodes(&wardriveStatsMenu, "WDG Wars Stats", TFTGREEN, 255, [this]() {
+      this->buildWardriveStatsDetail(WardrivePlatformStats::WDGWARS);
+    });
+    this->addNodes(&wardriveStatsMenu, "Fetch Stats", TFTYELLOW, 255, [this]() {
+      showPlatformStatsError(fetchPlatformStatsWithSavedWifi(-1));
+      this->changeMenu(&wardriveStatsMenu, true);
     });
 
     uploadAllMenu.parentMenu = &uploadLogsMenu;
@@ -5879,6 +6086,12 @@ void MenuFunctions::displayCurrentMenu(int start_index)
     {
       if (!current_menu || !current_menu->list || i >= current_menu->list->size())
         continue;
+      #ifdef HAS_DIRECT_UPLOAD
+        if (current_menu == &wardriveStatsDetailMenu) {
+          drawWardriveStatsRow(i - start_index, i, current_menu->selected == i);
+          continue;
+        }
+      #endif
       uint16_t color = this->getColor(current_menu->list->get(i).color);
       #ifdef HAS_FULL_SCREEN
         bool is_setting_node = (current_menu->list->get(i).icon == SETTINGS && current_menu->list->get(i).color == TFTLIGHTGREY);
