@@ -2583,6 +2583,8 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
     }
   }
   WiFi.scanDelete();
+  Serial.printf("Saved WiFi scan: networks=%d, matching_profiles=%u/%u\n",
+                network_count, visible_count, count);
 
   auto try_profile = [this, gui](uint8_t profile_index, uint8_t attempt, uint8_t attempts, bool fallback) {
     String ssid;
@@ -2624,6 +2626,8 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
       #endif
       return true;
     }
+    Serial.printf("Saved WiFi association failed: profile=%u, status=%d\n",
+                  profile_index + 1, static_cast<int>(WiFi.status()));
     return false;
   };
 

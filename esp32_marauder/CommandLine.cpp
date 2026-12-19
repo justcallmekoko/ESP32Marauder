@@ -2,6 +2,9 @@
 #include "SdStreamProtocol.h"
 #include "BlerpCheck.h"
 #include "mbedtls/base64.h"
+#ifdef HAS_DIRECT_UPLOAD
+#include "WardrivePlatformStats.h"
+#endif
 
 // GCOVR_EXCL_START -- serial protocol output depends on Arduino Serial.
 namespace {
@@ -362,6 +365,7 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_ADD_CMD_A);
     Serial.println(HELP_ADD_CMD_B);
     Serial.println(HELP_UPLOAD_CMD);
+    Serial.println(HELP_WARDRIVE_STATS_CMD);
 
     // Bluetooth sniff/scan
     #ifdef HAS_BT
@@ -762,6 +766,41 @@ void CommandLine::runCommand(String input) {
       #endif
       wifi_scan_obj.RunClearStations();
     }
+  }
+
+  else if (cmd_args.get(0) == WARDRIVE_STATS_CMD) {
+    #ifdef HAS_DIRECT_UPLOAD
+      const int dest_sw = this->argSearch(&cmd_args, "-d");
+      const String destination = dest_sw >= 0 ? cmd_args.get(dest_sw + 1) : "both";
+      if (destination != "wdg" && destination != "wigle" && destination != "both") {
+        Serial.println(HELP_WARDRIVE_STATS_CMD);
+        return;
+      }
+      if (!settings_obj.getSavedWifiCount()) {
+        Serial.println(F("No saved WiFi network"));
+        return;
+      }
+      if (!wifi_scan_obj.joinSavedWiFi(false)) {
+        Serial.println(F("Saved WiFi connection failed"));
+        WiFi.disconnect(true);
+        wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+        return;
+      }
+      String error;
+      if (destination == "wdg" || destination == "both") {
+        const bool ok = WardrivePlatformStats::fetch(WardrivePlatformStats::WDGWARS, error);
+        Serial.println(ok ? "WDGWars stats saved" : "WDGWars stats failed: " + error);
+      }
+      if (destination == "wigle" || destination == "both") {
+        const bool ok = WardrivePlatformStats::fetch(WardrivePlatformStats::WIGLE, error);
+        Serial.println(ok ? "WiGLE stats saved" : "WiGLE stats failed: " + error);
+      }
+      WiFi.disconnect(true);
+      delay(100);
+      wifi_scan_obj.StartScan(WIFI_SCAN_OFF, TFT_RED);
+    #else
+      Serial.println(F("Wardrive stats not supported"));
+    #endif
   }
 
   else if (cmd_args.get(0) == UPLOAD_CMD) {

@@ -149,10 +149,14 @@ bool fetch(Site site, String& error) {
   const String serverDate = status == 200 ? http.header("Date") : "";
   const int32_t day = responseDay(serverDate);
   if (status != 200) {
-    error = status == 401 || status == 403 ? "Key refused" : status < 0 ? "No server response" : "Server HTTP " + String(status);
+    error = status == 401 || status == 403 ? "Key refused (HTTP " + String(status) + ")" :
+            status < 0 ? "Connection " + String(status) + ": " + HTTPClient::errorToString(status) :
+                         "Server HTTP " + String(status);
+    Serial.println(String("[STATS] ") + (wigle ? "WiGLE" : "WDGWars") + " HTTP: " + String(status));
     http.end();
     return false;
   }
+  const int contentLength = http.getSize();
   DynamicJsonDocument filter(2048);
   if (wigle) {
     filter["success"] = true; filter["user"] = true; filter["userName"] = true;
@@ -187,8 +191,18 @@ bool fetch(Site site, String& error) {
   DeserializationError parseError = deserializeJson(response, http.getStream(),
       DeserializationOption::Filter(filter), DeserializationOption::NestingLimit(8));
   http.end();
-  if (parseError || !(wigle ? validWigle(response) : validWdg(response))) {
-    error = "Invalid stats response";
+  if (parseError) {
+    error = String("JSON: ") + parseError.c_str();
+    Serial.printf("[STATS] %s parse: %s, length=%d, used=%u/%u\n",
+                  wigle ? "WiGLE" : "WDGWars", parseError.c_str(), contentLength,
+                  static_cast<unsigned>(response.memoryUsage()), static_cast<unsigned>(response.capacity()));
+    return false;
+  }
+  if (!(wigle ? validWigle(response) : validWdg(response))) {
+    error = "Unexpected stats format";
+    Serial.printf("[STATS] %s format: length=%d, used=%u/%u\n",
+                  wigle ? "WiGLE" : "WDGWars", contentLength,
+                  static_cast<unsigned>(response.memoryUsage()), static_cast<unsigned>(response.capacity()));
     return false;
   }
   DynamicJsonDocument cache(4096);
