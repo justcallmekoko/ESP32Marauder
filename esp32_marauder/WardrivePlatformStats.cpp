@@ -295,7 +295,11 @@ bool fetch(Site site, String& error) {
   }
   const uint32_t current = item[wigle ? "wifi" : "total"].as<uint32_t>();
   if (previousUser.length() && previousUser != String(item["user"] | "")) item.remove("daily");
-  if (day > 0) {
+  if (!wigle) {
+    item.remove("daily");
+    item.remove("week_growth");
+    item.remove("growth_days");
+  } else if (day > 0) {
     JsonArray history = item["daily"].as<JsonArray>();
     if (history.isNull()) history = item["daily"].to<JsonArray>();
     if (history.size() && history[history.size() - 1]["day"].as<int32_t>() == day)

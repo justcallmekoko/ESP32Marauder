@@ -2107,11 +2107,6 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
           if (!data[key].isNull()) addCount(label, key, abbreviate);
         };
         addAvailableCount("TOTAL FOUND", "total");
-        if (!data["total"].isNull() && !data["week_growth"].isNull()) {
-          String growthLabel = data["growth_days"].as<int32_t>() == 7 ? "THIS WEEK" :
-                               String("IN ") + String(data["growth_days"].as<int32_t>()) + " DAYS";
-          addCount(growthLabel.c_str(), "week_growth");
-        }
         String gang = screenName(data["gang"] | "");
         if (gang.length()) this->addNodes(&wardriveStatsDetailMenu, ("GANG|" + gang).c_str(), TFTCYAN, 255, []() {});
         if (fieldsVerified) addAvailableCount("WORLD RANK", "rank", false);
