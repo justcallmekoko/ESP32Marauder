@@ -3,6 +3,7 @@
 #ifdef HAS_DIRECT_UPLOAD
 #include "settings.h"
 #include <HTTPClient.h>
+#include <StreamString.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 extern Settings settings_obj;
@@ -188,13 +189,30 @@ bool fetch(Site site, String& error) {
     error = "Stats filter unavailable";
     return false;
   }
-  DeserializationError parseError = deserializeJson(response, http.getStream(),
-      DeserializationOption::Filter(filter), DeserializationOption::NestingLimit(8));
+  // getStream() exposes the wire body, including chunk framing. WDGWars can
+  // send chunked JSON even for an HTTP/1.0 request; writeToStream() decodes it.
+  StreamString body;
+  if (contentLength > 0 && !body.reserve(contentLength + 1)) {
+    http.end();
+    error = "Not enough memory for stats";
+    return false;
+  }
+  const int received = http.writeToStream(&body);
   http.end();
+  if (received < 0) {
+    error = "Response read " + String(received) + ": " + HTTPClient::errorToString(received);
+    Serial.printf("[STATS] %s body read: %d, length=%d, bytes=%u\n",
+                  wigle ? "WiGLE" : "WDGWars", received, contentLength,
+                  static_cast<unsigned>(body.length()));
+    return false;
+  }
+  DeserializationError parseError = deserializeJson(response, body.c_str(), body.length(),
+      DeserializationOption::Filter(filter), DeserializationOption::NestingLimit(8));
   if (parseError) {
     error = String("JSON: ") + parseError.c_str();
-    Serial.printf("[STATS] %s parse: %s, length=%d, used=%u/%u\n",
+    Serial.printf("[STATS] %s parse: %s, length=%d, bytes=%u, used=%u/%u\n",
                   wigle ? "WiGLE" : "WDGWars", parseError.c_str(), contentLength,
+                  static_cast<unsigned>(body.length()),
                   static_cast<unsigned>(response.memoryUsage()), static_cast<unsigned>(response.capacity()));
     return false;
   }
