@@ -267,7 +267,10 @@ bool fetch(Site site, String& error) {
     const JsonVariantConst worldRank = root["your_rank"]["all_time"];
     item["rank"] = worldRank.isNull() ? pick("rank", "position", "global_rank") : count(worldRank);
     Serial.printf("[STATS] WDGWars world rank: %lu\n", static_cast<unsigned long>(item["rank"].as<uint32_t>()));
-    item["level"] = pick("level");
+    const JsonVariantConst level = root["level"].isNull() ? user["level"] : root["level"];
+    if (level.isNull()) item.remove("level");
+    else item["level"] = count(level);
+    Serial.printf("[STATS] WDGWars level provided: %s\n", level.isNull() ? "no" : "yes");
     JsonVariantConst badges = root["badges"].isNull() ? user["badges"] : root["badges"];
     item["badges"] = badges.is<JsonArrayConst>() ? badges.as<JsonArrayConst>().size() : count(badges);
     JsonVariantConst gang = !root["gang"].isNull() ? root["gang"] :

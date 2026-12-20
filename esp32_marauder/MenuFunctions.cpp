@@ -2111,7 +2111,7 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
         String gang = screenName(data["gang"] | "");
         if (gang.length()) this->addNodes(&wardriveStatsDetailMenu, ("GANG|" + gang).c_str(), TFTCYAN, 255, []() {});
         addCount("WORLD RANK", "rank", false);
-        addCount("LEVEL", "level", false);
+        if (!data["level"].isNull()) addCount("LEVEL", "level", false);
         addCount("WI-FI", "wifi");
         addCount("BLUETOOTH", "ble");
         addCount("AIRCRAFT", "aircraft");
