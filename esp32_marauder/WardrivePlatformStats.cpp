@@ -177,6 +177,7 @@ bool fetch(Site site, String& error) {
     filter["new_ap_limit"]["count"] = true;
     filter["new_ap_limit"]["limit"] = true;
     filter["new_ap_limit"]["max"] = true;
+    filter["your_rank"]["all_time"] = true;
     for (const char* key : {"username", "name", "total", "total_count", "wifi", "wifi_count",
                             "ble", "bluetooth", "ble_count", "aircraft", "aircraft_count",
                             "mesh", "meshcore", "mesh_count", "rank", "position",
@@ -263,7 +264,9 @@ bool fetch(Site site, String& error) {
         user["total"].isNull() && user["total_count"].isNull())
       total = item["wifi"].as<uint32_t>() + item["ble"].as<uint32_t>() + item["aircraft"].as<uint32_t>() + item["mesh"].as<uint32_t>();
     item["total"] = total;
-    item["rank"] = pick("rank", "position", "global_rank");
+    const JsonVariantConst worldRank = root["your_rank"]["all_time"];
+    item["rank"] = worldRank.isNull() ? pick("rank", "position", "global_rank") : count(worldRank);
+    Serial.printf("[STATS] WDGWars world rank: %lu\n", static_cast<unsigned long>(item["rank"].as<uint32_t>()));
     item["level"] = pick("level");
     JsonVariantConst badges = root["badges"].isNull() ? user["badges"] : root["badges"];
     item["badges"] = badges.is<JsonArrayConst>() ? badges.as<JsonArrayConst>().size() : count(badges);
