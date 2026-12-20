@@ -205,6 +205,7 @@ class MenuFunctions
     int8_t menu_touch_button = -1;
 
     void buildWiFiFoxHuntMenu();
+    void buildOuiMenu();
     void buildBluetoothFoxHuntMenu();
     void buildBlerpMenu();
     void buildFoxTargetList(FoxHuntListKind type, int context_ap = -1);
@@ -303,6 +304,7 @@ class MenuFunctions
     Menu evilPortalMenu;
 
     Menu foxHuntMenu;
+    Menu ouiMenu;
     Menu foxSortMenu;
     Menu foxFilterMenu;
 
@@ -311,11 +313,6 @@ class MenuFunctions
     #ifdef HAS_DIRECT_UPLOAD
       Menu deleteAllMenu;
       Menu uploadAllMenu;
-      Menu wardriveStatsMenu;
-      Menu wardriveStatsDetailMenu;
-      uint8_t wardriveStatsSite = 0;
-      void buildWardriveStatsDetail(uint8_t site);
-      void drawWardriveStatsRow(int row, int index, bool selected);
     #endif
 
     //static void lv_tick_handler();

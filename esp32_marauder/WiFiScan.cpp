@@ -10,14 +10,12 @@
 #include "ReconMission.h"
 #include "FoxHuntTarget.h"
 #include "BlerpCheck.h"
+#include "OuiScanner.h"
 #include "BeaconFrame.h"
 #include "WdgResponse.h"
 #include "UploadStreamBuffer.h"
 #include "CensorText.h"
 #include "lang_var.h"
-#ifdef HAS_DIRECT_UPLOAD
-#include "WardrivePlatformStats.h"
-#endif
 #include <esp_ota_ops.h>
 
 #ifdef HAS_PSRAM
@@ -409,6 +407,12 @@ extern "C" {
           int buf = 0;
             
           String display_string = "";
+
+          if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OUI) {
+            wifi_scan_obj.ouiHandleBle(advertisedDevice, mac_char, rssi, mac, name, name_length, payLoad, len);
+            wifi_scan_obj.bt_cb_busy = false;
+            return;
+          }
 
           if ((wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) ||
               (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET)) {
@@ -1134,6 +1138,12 @@ extern "C" {
           int buf = 0;
             
           String display_string = "";
+
+          if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OUI) {
+            wifi_scan_obj.ouiHandleBle(advertisedDevice, mac_char, rssi, mac, name, name_length, payLoad.data(), len);
+            wifi_scan_obj.bt_cb_busy = false;
+            return;
+          }
 
           if ((wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) ||
               (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET)) {
@@ -2583,8 +2593,6 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
     }
   }
   WiFi.scanDelete();
-  Serial.printf("Saved WiFi scan: networks=%d, matching_profiles=%u/%u\n",
-                network_count, visible_count, count);
 
   auto try_profile = [this, gui](uint8_t profile_index, uint8_t attempt, uint8_t attempts, bool fallback) {
     String ssid;
@@ -2626,8 +2634,6 @@ bool WiFiScan::joinSavedWiFi(bool gui) {
       #endif
       return true;
     }
-    Serial.printf("Saved WiFi association failed: profile=%u, status=%d\n",
-                  profile_index + 1, static_cast<int>(WiFi.status()));
     return false;
   };
 
@@ -2799,6 +2805,8 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
     #endif
     RunProbeScan(scan_mode, color);
   }
+  else if (scan_mode == WIFI_SCAN_OUI)
+    RunOuiScan(scan_mode, color);
   else if ((scan_mode == REMOTE_ID_SCAN_ALL) ||
            (scan_mode == REMOTE_ID_SCAN_TARGET)) {
     RunRemoteIdScan(scan_mode, color);
@@ -3188,6 +3196,8 @@ bool WiFiScan::shutdownBLE() {
 
 // Function to stop all wifi scans
 void WiFiScan::StopScan(uint8_t scan_mode) {
+  if (currentScanMode == WIFI_SCAN_OUI)
+    oui_scan_obj.end();
   #ifdef HAS_BT
     blerp_obj.Stop();
   #endif
@@ -3247,6 +3257,7 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == WIFI_CONNECTED) ||
   (currentScanMode == BT_SCAN_FLOCK) ||
   (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
+  (currentScanMode == WIFI_SCAN_OUI) ||
   (currentScanMode == REMOTE_ID_SCAN_ALL) ||
   (currentScanMode == REMOTE_ID_SCAN_TARGET) ||
   (currentScanMode == LV_JOIN_WIFI) ||
@@ -3332,6 +3343,7 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == WIFI_SCAN_WAR_DRIVE) ||
   (currentScanMode == BT_SCAN_SIMPLE_TWO) ||
   (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
+  (currentScanMode == WIFI_SCAN_OUI) ||
   (currentScanMode == REMOTE_ID_SCAN_ALL) ||
   (currentScanMode == REMOTE_ID_SCAN_TARGET))
   {
@@ -7388,6 +7400,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
     if ((scan_mode == BT_SCAN_FLOCK) ||
         (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
         (scan_mode == WIFI_SCAN_DETECT_FOLLOW) ||
+        (scan_mode == WIFI_SCAN_OUI) ||
         (scan_mode == BT_SCAN_SIMPLE) ||
         (scan_mode == BT_SCAN_SIMPLE_TWO) ||
         (scan_mode == BT_SCAN_ANALYZER) ||
@@ -7518,6 +7531,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
 
     }
     else if ((scan_mode == WIFI_SCAN_WAR_DRIVE) ||
+            (scan_mode == WIFI_SCAN_OUI) ||
             (scan_mode == WIFI_SCAN_DETECT_FOLLOW)) {
       #ifndef HAS_NIMBLE_2
         pBLEScan->setAdvertisedDeviceCallbacks(&bluetoothScanCallbacks, true);
@@ -7537,6 +7551,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
         (scan_mode == BT_SCAN_SIMPLE_TWO))
       pBLEScan->setDuplicateFilter(false);
     if ((scan_mode != WIFI_SCAN_WAR_DRIVE) &&
+        (scan_mode != WIFI_SCAN_OUI) &&
         (scan_mode != WIFI_SCAN_DETECT_FOLLOW)) {
       pBLEScan->start(0, scanCompleteCB, false);
     }
@@ -12410,66 +12425,6 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
     }
   }
 
-  void WiFiScan::beginPlatformStatsBatch() {
-    platform_stats_batch = true;
-    pending_platform_stats = 0;
-  }
-
-  void WiFiScan::refreshPlatformStats(uint8_t service) {
-    if (platform_stats_batch) {
-      pending_platform_stats |= 1u << service;
-      return;
-    }
-    String error;
-    if (!WardrivePlatformStats::fetch(service == WIGLE_UPLOAD ? WardrivePlatformStats::WIGLE :
-                                     WardrivePlatformStats::WDGWARS, error)) {
-      Serial.println("[STATS] Refresh failed: " + error);
-      #ifdef HAS_SCREEN
-        TFT_eSPI& tft = display_obj.tft;
-        tft.fillScreen(TFT_BLACK);
-        const uint16_t panel = tft.color565(27, 32, 39);
-        tft.fillRoundRect(4, TFT_HEIGHT / 4, TFT_WIDTH - 8, TFT_HEIGHT / 2, 3, panel);
-        tft.setTextSize(1);
-        tft.setTextDatum(TC_DATUM);
-        #if defined(HAS_MINI_SCREEN) || TFT_HEIGHT < 300
-          tft.setFreeFont(NULL);
-        #else
-          tft.setFreeFont(MENU_FONT);
-        #endif
-        tft.setTextColor(TFT_YELLOW, TFT_BLACK);
-        tft.drawString("STATS NOT UPDATED", TFT_WIDTH / 2, 7, 1);
-        tft.setTextColor(TFT_CYAN, panel);
-        tft.drawString(service == WIGLE_UPLOAD ? "WiGLE" : "WDG WARS", TFT_WIDTH / 2,
-                       TFT_HEIGHT / 4 + 8, 1);
-        tft.setFreeFont(NULL);
-        tft.setTextDatum(TL_DATUM);
-        tft.setTextColor(TFT_WHITE, panel);
-        tft.setTextWrap(true);
-        tft.setCursor(10, TFT_HEIGHT / 2 - 7);
-        tft.print(error);
-        tft.setTextWrap(false);
-        tft.setTextDatum(TC_DATUM);
-        tft.setTextColor(TFT_GREEN, TFT_BLACK);
-        tft.drawString("UPLOAD SENT", TFT_WIDTH / 2, TFT_HEIGHT - 18, 1);
-        tft.setTextDatum(TL_DATUM);
-        delay(5000);
-      #endif
-    }
-  }
-
-  void WiFiScan::finishPlatformStatsBatch() {
-    const uint8_t pending = pending_platform_stats;
-    pending_platform_stats = 0;
-    platform_stats_batch = false;
-    if (!pending) return;
-    #ifdef HAS_SCREEN
-      display_obj.clearScreen();
-      display_obj.showCenterText("Syncing stats...", TFT_HEIGHT / 2, true);
-    #endif
-    if (pending & 1u) refreshPlatformStats(WIGLE_UPLOAD);
-    if (pending & 2u) refreshPlatformStats(WDG_UPLOAD);
-  }
-
   bool WiFiScan::uploadFile(String filePath, bool retry, uint8_t upload_type) {
     #ifdef HAS_SCREEN
       if (upload_file_name.isEmpty()) setUploadFileContext(1, 1, filePath);
@@ -12489,7 +12444,6 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
         wigle_ok = this->wigleUpload(filePath);
         if (wigle_ok) {
           wigle_ok = this->writeSidecar(filePath, "wigle");
-          this->refreshPlatformStats(WIGLE_UPLOAD);
           Serial.println(wigle_ok ? "[UPLOAD] WiGLE upload succeeded" :
                                     "[UPLOAD] WiGLE accepted, SD marker failed");
         } else {
@@ -12506,7 +12460,6 @@ uint16_t WiFiScan::rssiToColor(int8_t rssi) {
         wdg_ok = this->wdgwarsUpload(filePath);
         if (wdg_ok) {
           wdg_ok = this->writeSidecar(filePath, "wdg");
-          this->refreshPlatformStats(WDG_UPLOAD);
           Serial.println(wdg_ok ? "[UPLOAD] WDG Wars upload succeeded" :
                                   "[UPLOAD] WDG Wars accepted, SD marker failed");
         } else {
@@ -13153,6 +13106,9 @@ void WiFiScan::main(uint32_t currentTime)
   }
   else if (currentScanMode == BT_SCAN_FOX_HUNT) {
     this->runFoxHunt(currentTime);
+  }
+  else if (currentScanMode == WIFI_SCAN_OUI) {
+    this->ouiMain(currentTime);
   }
   else if (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) {
     if (currentTime - initTime >= this->channel_hop_delay * HOP_DELAY) {
