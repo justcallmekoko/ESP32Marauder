@@ -2102,23 +2102,25 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
         addCount("SIGHTINGS", "sightings");
         addCount("ALL WI-FI", "wifi_all");
       } else {
-        addCount("TOTAL FOUND", "total");
-        if (!data["week_growth"].isNull()) {
+        auto addAvailableCount = [&data, &addCount](const char* label, const char* key, bool abbreviate = true) {
+          if (!data[key].isNull()) addCount(label, key, abbreviate);
+        };
+        addAvailableCount("TOTAL FOUND", "total");
+        if (!data["total"].isNull() && !data["week_growth"].isNull()) {
           String growthLabel = data["growth_days"].as<int32_t>() == 7 ? "THIS WEEK" :
                                String("IN ") + String(data["growth_days"].as<int32_t>()) + " DAYS";
           addCount(growthLabel.c_str(), "week_growth");
         }
         String gang = screenName(data["gang"] | "");
         if (gang.length()) this->addNodes(&wardriveStatsDetailMenu, ("GANG|" + gang).c_str(), TFTCYAN, 255, []() {});
-        addCount("WORLD RANK", "rank", false);
-        if (!data["level"].isNull()) addCount("LEVEL", "level", false);
-        addCount("WI-FI", "wifi");
-        addCount("BLUETOOTH", "ble");
-        addCount("AIRCRAFT", "aircraft");
-        addCount("MESH", "mesh");
-        addCount("BADGES", "badges", false);
-        addCount("NEW TODAY", "new_used", false);
-        addCount("DAILY LIMIT", "new_cap", false);
+        addAvailableCount("WORLD RANK", "rank", false);
+        addAvailableCount("WI-FI", "wifi");
+        addAvailableCount("BLUETOOTH", "ble");
+        addAvailableCount("AIRCRAFT", "aircraft");
+        addAvailableCount("MESH", "mesh");
+        addAvailableCount("BADGES", "badges", false);
+        addAvailableCount("NEW 24H", "new_used", false);
+        addAvailableCount("24H CAP", "new_cap", false);
       }
     }
     this->addNodes(&wardriveStatsDetailMenu, "Fetch stats", TFTGREEN, 255, [this]() {

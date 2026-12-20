@@ -172,16 +172,17 @@ bool fetch(Site site, String& error) {
     for (const char* key : {"username", "total", "total_count", "wifi", "wifi_count",
                             "ble", "bluetooth", "ble_count", "aircraft", "aircraft_count", "mesh",
                             "meshcore", "mesh_count", "rank", "position", "global_rank",
-                            "level", "badges", "gang", "team"}) filter[key] = true;
+                            "badges", "gang", "team"}) filter[key] = true;
     filter["new_ap_limit"]["used"] = true;
     filter["new_ap_limit"]["count"] = true;
     filter["new_ap_limit"]["limit"] = true;
     filter["new_ap_limit"]["max"] = true;
+    filter["new_ap_limit"]["cap"] = true;
     filter["your_rank"]["all_time"] = true;
     for (const char* key : {"username", "name", "total", "total_count", "wifi", "wifi_count",
                             "ble", "bluetooth", "ble_count", "aircraft", "aircraft_count",
                             "mesh", "meshcore", "mesh_count", "rank", "position",
-                            "global_rank", "level", "badges", "gang", "team"})
+                            "global_rank", "badges", "gang", "team"})
       filter["user"][key] = true;
   }
   DynamicJsonDocument response(wigle ? 4096 : 12288);
@@ -248,38 +249,48 @@ bool fetch(Site site, String& error) {
   } else {
     JsonVariantConst root = response.as<JsonVariantConst>();
     JsonVariantConst user = response["user"].is<JsonObject>() ? response["user"].as<JsonVariantConst>() : root;
-    auto pick = [root, user](const char* a, const char* b = nullptr, const char* c = nullptr) {
+    auto find = [root, user](const char* a, const char* b = nullptr, const char* c = nullptr) -> JsonVariantConst {
       for (JsonVariantConst source : {root, user})
         for (const char* key : {a, b, c})
-          if (key && !source[key].isNull()) return count(source[key]);
-      return uint32_t(0);
+          if (key && !source[key].isNull()) return source[key];
+      return JsonVariantConst();
+    };
+    auto setCount = [&item, &find](const char* destination, const char* a,
+                                   const char* b = nullptr, const char* c = nullptr) {
+      const JsonVariantConst value = find(a, b, c);
+      if (value.isNull()) item.remove(destination);
+      else item[destination] = count(value);
     };
     item["user"] = root["username"] | user["username"] | user["name"] | "";
-    item["wifi"] = pick("wifi", "wifi_count");
-    item["ble"] = pick("ble", "bluetooth", "ble_count");
-    item["aircraft"] = pick("aircraft", "aircraft_count");
-    item["mesh"] = pick("mesh", "meshcore", "mesh_count");
-    uint32_t total = pick("total", "total_count");
-    if (root["total"].isNull() && root["total_count"].isNull() &&
-        user["total"].isNull() && user["total_count"].isNull())
-      total = item["wifi"].as<uint32_t>() + item["ble"].as<uint32_t>() + item["aircraft"].as<uint32_t>() + item["mesh"].as<uint32_t>();
-    item["total"] = total;
+    setCount("wifi", "wifi", "wifi_count");
+    setCount("ble", "ble", "bluetooth", "ble_count");
+    setCount("aircraft", "aircraft", "aircraft_count");
+    setCount("mesh", "mesh", "meshcore", "mesh_count");
+    setCount("total", "total", "total_count");
     const JsonVariantConst worldRank = root["your_rank"]["all_time"];
-    item["rank"] = worldRank.isNull() ? pick("rank", "position", "global_rank") : count(worldRank);
-    Serial.printf("[STATS] WDGWars world rank: %lu\n", static_cast<unsigned long>(item["rank"].as<uint32_t>()));
-    const JsonVariantConst level = root["level"].isNull() ? user["level"] : root["level"];
-    if (level.isNull()) item.remove("level");
-    else item["level"] = count(level);
-    Serial.printf("[STATS] WDGWars level provided: %s\n", level.isNull() ? "no" : "yes");
+    const JsonVariantConst rank = worldRank.isNull() ? find("rank", "position", "global_rank") : worldRank;
+    if (rank.isNull()) item.remove("rank");
+    else item["rank"] = count(rank);
+    Serial.printf("[STATS] WDGWars world rank: %s\n",
+                  rank.isNull() ? "unavailable" : String(item["rank"].as<uint32_t>()).c_str());
+    item.remove("level");
     JsonVariantConst badges = root["badges"].isNull() ? user["badges"] : root["badges"];
-    item["badges"] = badges.is<JsonArrayConst>() ? badges.as<JsonArrayConst>().size() : count(badges);
+    if (badges.isNull()) item.remove("badges");
+    else item["badges"] = badges.is<JsonArrayConst>() ? badges.as<JsonArrayConst>().size() : count(badges);
     JsonVariantConst gang = !root["gang"].isNull() ? root["gang"] :
                             !root["team"].isNull() ? root["team"] :
                             !user["gang"].isNull() ? user["gang"] : user["team"];
-    item["gang"] = gang.is<JsonObjectConst>() ? (gang["name"] | gang["tag"] | "") : (gang.as<const char*>() ? gang.as<const char*>() : "");
+    if (gang.isNull()) item.remove("gang");
+    else item["gang"] = gang.is<JsonObjectConst>() ? (gang["name"] | gang["tag"] | "") : (gang.as<const char*>() ? gang.as<const char*>() : "");
     JsonVariantConst limit = root["new_ap_limit"];
-    item["new_used"] = first(limit, "used", "count");
-    item["new_cap"] = first(limit, "limit", "max");
+    if (limit["used"].isNull() && limit["count"].isNull()) item.remove("new_used");
+    else item["new_used"] = first(limit, "used", "count");
+    if (limit["cap"].isNull() && limit["limit"].isNull() && limit["max"].isNull()) item.remove("new_cap");
+    else item["new_cap"] = !limit["cap"].isNull() ? count(limit["cap"]) : first(limit, "limit", "max");
+    Serial.printf("[STATS] WDGWars fields: total=%d wifi=%d ble=%d aircraft=%d mesh=%d badges=%d new_used=%d new_cap=%d\n",
+                  !item["total"].isNull(), !item["wifi"].isNull(), !item["ble"].isNull(),
+                  !item["aircraft"].isNull(), !item["mesh"].isNull(), !item["badges"].isNull(),
+                  !item["new_used"].isNull(), !item["new_cap"].isNull());
   }
   const uint32_t current = item[wigle ? "wifi" : "total"].as<uint32_t>();
   if (previousUser.length() && previousUser != String(item["user"] | "")) item.remove("daily");
