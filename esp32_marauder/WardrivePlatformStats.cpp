@@ -249,6 +249,7 @@ bool fetch(Site site, String& error) {
   } else {
     JsonVariantConst root = response.as<JsonVariantConst>();
     JsonVariantConst user = response["user"].is<JsonObject>() ? response["user"].as<JsonVariantConst>() : root;
+    item["fields_verified"] = 1;
     auto find = [root, user](const char* a, const char* b = nullptr, const char* c = nullptr) -> JsonVariantConst {
       for (JsonVariantConst source : {root, user})
         for (const char* key : {a, b, c})

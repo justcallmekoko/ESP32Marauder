@@ -2102,6 +2102,7 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
         addCount("SIGHTINGS", "sightings");
         addCount("ALL WI-FI", "wifi_all");
       } else {
+        const bool fieldsVerified = data["fields_verified"] == 1;
         auto addAvailableCount = [&data, &addCount](const char* label, const char* key, bool abbreviate = true) {
           if (!data[key].isNull()) addCount(label, key, abbreviate);
         };
@@ -2113,14 +2114,16 @@ bool MenuFunctions::textInput(char *buffer, size_t bufLen, const char *title)
         }
         String gang = screenName(data["gang"] | "");
         if (gang.length()) this->addNodes(&wardriveStatsDetailMenu, ("GANG|" + gang).c_str(), TFTCYAN, 255, []() {});
-        addAvailableCount("WORLD RANK", "rank", false);
+        if (fieldsVerified) addAvailableCount("WORLD RANK", "rank", false);
         addAvailableCount("WI-FI", "wifi");
         addAvailableCount("BLUETOOTH", "ble");
         addAvailableCount("AIRCRAFT", "aircraft");
         addAvailableCount("MESH", "mesh");
-        addAvailableCount("BADGES", "badges", false);
-        addAvailableCount("NEW 24H", "new_used", false);
-        addAvailableCount("24H CAP", "new_cap", false);
+        if (fieldsVerified) {
+          addAvailableCount("BADGES", "badges", false);
+          addAvailableCount("NEW 24H", "new_used", false);
+          addAvailableCount("24H CAP", "new_cap", false);
+        }
       }
     }
     this->addNodes(&wardriveStatsDetailMenu, "Fetch stats", TFTGREEN, 255, [this]() {
