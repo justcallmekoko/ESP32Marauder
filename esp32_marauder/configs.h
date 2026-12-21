@@ -767,6 +767,10 @@
   #ifdef MARAUDER_FREENOVE_FNK0104B
     // ESP32-S3 N16R8: 16 MB flash, 8 MB octal PSRAM, ILI9341 240x320 on SPI and
     // FT6336U capacitive touch on I2C. SD card lives on the SDMMC peripheral.
+    // Battery voltage is read through a 2:1 divider and there is one WS2812 LED.
+    #define HAS_BATTERY
+    #define BATTERY_ADC_PIN 9
+    #define HAS_NEOPIXEL_LED
     #define HAS_TOUCH
     #define HAS_CAP_TOUCH
     #define HAS_BT
@@ -3175,6 +3179,8 @@
       #define PIN 21
     #elif defined(MARAUDER_M5_NANO_C6)
       #define PIN 20
+    #elif defined(MARAUDER_FREENOVE_FNK0104B)
+      #define PIN 42
     #else
       #define PIN 25
     #endif

@@ -139,5 +139,16 @@ class FreenoveFNK0104BBoardTests(unittest.TestCase):
         self.assertIn("#define SD SD_MMC", header)
 
 
+    def test_battery_and_rgb_led_are_wired_as_on_the_schematic(self) -> None:
+        configs = (ROOT / "esp32_marauder" / "configs.h").read_text(encoding="utf-8")
+        block = configs.split("// ESP32-S3 N16R8: 16 MB flash", 1)[1].split("#endif", 1)[0]
+        self.assertIn("#define HAS_BATTERY", block)
+        self.assertIn("#define BATTERY_ADC_PIN 9", block)
+        self.assertIn("#define HAS_NEOPIXEL_LED", block)
+        self.assertRegex(
+            configs,
+            r"#elif defined\(MARAUDER_FREENOVE_FNK0104B\)\s+#define PIN 42\b",
+        )
+
 if __name__ == "__main__":
     unittest.main()
