@@ -29,12 +29,45 @@ class FreenoveFNK0104BBoardTests(unittest.TestCase):
             )
             self.assertIn('flag: "MARAUDER_FREENOVE_FNK0104B"', workflow)
             self.assertIn("FlashSize=16M", workflow)
-            self.assertIn("PartitionScheme=app3M_fat9M_16MB", workflow)
+            self.assertIn("PartitionScheme=custom", workflow)
             self.assertIn("PSRAM=opi", workflow)
             self.assertIn("CDCOnBoot=cdc", workflow)
             self.assertIn('file_name: "freenove_fnk0104b"', workflow)
             self.assertIn('tft_file: "User_Setup_freenove_fnk01044b_28.h"', workflow)
             self.assertIn('addr: "0x0"', workflow)
+
+        for workflow_name in (
+            "build_parallel.yml",
+            "nightly_build.yml",
+            "build_installer_manifests.yml",
+        ):
+            workflow = (ROOT / ".github" / "workflows" / workflow_name).read_text(
+                encoding="utf-8"
+            )
+            partition_step = re.search(
+                r"- name: Configure Freenove FNK0104B partition table"
+                r"(?P<body>.*?)(?=\n\s+- name:)",
+                workflow,
+                re.S,
+            ).group("body")
+            self.assertIn(
+                "if: matrix.board.flag == 'MARAUDER_FREENOVE_FNK0104B'", partition_step
+            )
+            self.assertIn(
+                "cp installer/partitions/freenove_fnk0104b.csv "
+                "esp32_marauder/partitions.csv",
+                partition_step,
+            )
+
+        # Settings are stored on SPIFFS; without a "spiffs" partition they
+        # never persist and channel hopping cannot be enabled.
+        partitions = (
+            ROOT / "installer" / "partitions" / "freenove_fnk0104b.csv"
+        ).read_text(encoding="utf-8")
+        self.assertRegex(partitions, r"(?m)^spiffs,\s*data,\s*spiffs,")
+        self.assertRegex(partitions, r"(?m)^app0,\s*app,\s*ota_0,")
+        self.assertRegex(partitions, r"(?m)^app1,\s*app,\s*ota_1,")
+        self.assertFalse((ROOT / "esp32_marauder" / "partitions.csv").exists())
 
         selector = (ROOT / "User_Setup_Select.h").read_text(encoding="utf-8")
         self.assertIn("//#include <User_Setup_freenove_fnk01044b_28.h>", selector)
