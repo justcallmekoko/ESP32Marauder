@@ -185,6 +185,7 @@
 #define REMOTE_ID_SCAN_TARGET 88
 #define WIFI_SCAN_CSI_MOTION 89
 #define BT_ATTACK_BLERP_CHECK 90
+#define WIFI_SCAN_OUI 91
 
 #define WIFI_ATTACK_FUNNY_BEACON 99 
 
@@ -947,6 +948,15 @@ class WiFiScan
 
 
   public:
+    // OUI Scanner (WiFiScanOui.cpp)
+    void RunOuiScan(uint8_t scan_mode, uint16_t color);
+    void ouiMain(uint32_t currentTime);
+    void ouiHandleWifiFrame(const wifi_promiscuous_pkt_t* pkt, size_t len);
+    static void ouiSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type);
+    #ifdef HAS_BT
+      void ouiHandleBle(MarauderBLEAdvertisedDevice* adv, const uint8_t mac[6], int rssi, const String& mac_str,
+                        const String& name, int name_length, const uint8_t* payload, size_t len);
+    #endif
     void recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind);
     struct FoxHuntTarget {
       uint8_t mac[6] = {};

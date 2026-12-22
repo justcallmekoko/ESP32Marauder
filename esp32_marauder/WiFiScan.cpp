@@ -10,6 +10,7 @@
 #include "ReconMission.h"
 #include "FoxHuntTarget.h"
 #include "BlerpCheck.h"
+#include "OuiScanner.h"
 #include "BeaconFrame.h"
 #include "WdgResponse.h"
 #include "UploadStreamBuffer.h"
@@ -409,6 +410,12 @@ extern "C" {
           int buf = 0;
             
           String display_string = "";
+
+          if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OUI) {
+            wifi_scan_obj.ouiHandleBle(advertisedDevice, mac_char, rssi, mac, name, name_length, payLoad, len);
+            wifi_scan_obj.bt_cb_busy = false;
+            return;
+          }
 
           if ((wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) ||
               (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET)) {
@@ -1134,6 +1141,12 @@ extern "C" {
           int buf = 0;
             
           String display_string = "";
+
+          if (wifi_scan_obj.currentScanMode == WIFI_SCAN_OUI) {
+            wifi_scan_obj.ouiHandleBle(advertisedDevice, mac_char, rssi, mac, name, name_length, payLoad.data(), len);
+            wifi_scan_obj.bt_cb_busy = false;
+            return;
+          }
 
           if ((wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_ALL) ||
               (wifi_scan_obj.currentScanMode == REMOTE_ID_SCAN_TARGET)) {
@@ -2799,6 +2812,8 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
     #endif
     RunProbeScan(scan_mode, color);
   }
+  else if (scan_mode == WIFI_SCAN_OUI)
+    RunOuiScan(scan_mode, color);
   else if ((scan_mode == REMOTE_ID_SCAN_ALL) ||
            (scan_mode == REMOTE_ID_SCAN_TARGET)) {
     RunRemoteIdScan(scan_mode, color);
@@ -3188,6 +3203,8 @@ bool WiFiScan::shutdownBLE() {
 
 // Function to stop all wifi scans
 void WiFiScan::StopScan(uint8_t scan_mode) {
+  if (currentScanMode == WIFI_SCAN_OUI)
+    oui_scan_obj.end();
   #ifdef HAS_BT
     blerp_obj.Stop();
   #endif
@@ -3247,6 +3264,7 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == WIFI_CONNECTED) ||
   (currentScanMode == BT_SCAN_FLOCK) ||
   (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
+  (currentScanMode == WIFI_SCAN_OUI) ||
   (currentScanMode == REMOTE_ID_SCAN_ALL) ||
   (currentScanMode == REMOTE_ID_SCAN_TARGET) ||
   (currentScanMode == LV_JOIN_WIFI) ||
@@ -3332,6 +3350,7 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == WIFI_SCAN_WAR_DRIVE) ||
   (currentScanMode == BT_SCAN_SIMPLE_TWO) ||
   (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
+  (currentScanMode == WIFI_SCAN_OUI) ||
   (currentScanMode == REMOTE_ID_SCAN_ALL) ||
   (currentScanMode == REMOTE_ID_SCAN_TARGET))
   {
@@ -7428,6 +7447,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
     if ((scan_mode == BT_SCAN_FLOCK) ||
         (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
         (scan_mode == WIFI_SCAN_DETECT_FOLLOW) ||
+        (scan_mode == WIFI_SCAN_OUI) ||
         (scan_mode == BT_SCAN_SIMPLE) ||
         (scan_mode == BT_SCAN_SIMPLE_TWO) ||
         (scan_mode == BT_SCAN_ANALYZER) ||
@@ -7558,6 +7578,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
 
     }
     else if ((scan_mode == WIFI_SCAN_WAR_DRIVE) ||
+            (scan_mode == WIFI_SCAN_OUI) ||
             (scan_mode == WIFI_SCAN_DETECT_FOLLOW)) {
       #ifndef HAS_NIMBLE_2
         pBLEScan->setAdvertisedDeviceCallbacks(&bluetoothScanCallbacks, true);
@@ -7577,6 +7598,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
         (scan_mode == BT_SCAN_SIMPLE_TWO))
       pBLEScan->setDuplicateFilter(false);
     if ((scan_mode != WIFI_SCAN_WAR_DRIVE) &&
+        (scan_mode != WIFI_SCAN_OUI) &&
         (scan_mode != WIFI_SCAN_DETECT_FOLLOW)) {
       pBLEScan->start(0, scanCompleteCB, false);
     }
@@ -13193,6 +13215,9 @@ void WiFiScan::main(uint32_t currentTime)
   }
   else if (currentScanMode == BT_SCAN_FOX_HUNT) {
     this->runFoxHunt(currentTime);
+  }
+  else if (currentScanMode == WIFI_SCAN_OUI) {
+    this->ouiMain(currentTime);
   }
   else if (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) {
     if (currentTime - initTime >= this->channel_hop_delay * HOP_DELAY) {

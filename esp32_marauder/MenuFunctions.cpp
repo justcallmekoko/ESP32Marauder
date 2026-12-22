@@ -15,6 +15,7 @@
 #ifdef HAS_SCREEN
 
 extern const unsigned char menu_icons[][66];
+#include "OuiScanner.h"
 extern LinkedList<AccessPoint>* access_points;
 extern LinkedList<Station>* stations;
 extern LinkedList<AirTag>* airtags;
@@ -573,6 +574,7 @@ void MenuFunctions::main(uint32_t currentTime)
       // Stop the current scan
       if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_SAE_COMMIT) ||
           (wifi_scan_obj.currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
+          (wifi_scan_obj.currentScanMode == WIFI_SCAN_OUI) ||
           (wifi_scan_obj.currentScanMode == WIFI_SCAN_STATION_WAR_DRIVE) ||
           (wifi_scan_obj.currentScanMode == WIFI_SCAN_STATION) ||
           (wifi_scan_obj.currentScanMode == WIFI_SCAN_WAR_DRIVE) ||
@@ -685,6 +687,7 @@ void MenuFunctions::main(uint32_t currentTime)
         if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_PROBE) ||
             (wifi_scan_obj.currentScanMode == WIFI_SCAN_SAE_COMMIT) ||
             (wifi_scan_obj.currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
+          (wifi_scan_obj.currentScanMode == WIFI_SCAN_OUI) ||
             (wifi_scan_obj.currentScanMode == WIFI_SCAN_STATION_WAR_DRIVE) ||
             (wifi_scan_obj.currentScanMode == WIFI_SCAN_RAW_CAPTURE) ||
             (wifi_scan_obj.currentScanMode == WIFI_SCAN_STATION) ||
@@ -2439,6 +2442,29 @@ void MenuFunctions::buildWiFiFoxHuntMenu() {
   this->addNodes(&foxHuntMenu, "WiFi Pineapples", TFTYELLOW, PINESCAN_SNIFF, [this]() { buildFoxTargetList(FoxHuntListKind::PINEAPPLE_TARGETS); });
   this->addNodes(&foxHuntMenu, "MultiSSID", TFTORANGE, MULTISSID_SNIFF, [this]() { buildFoxTargetList(FoxHuntListKind::MULTISSID_TARGETS); });
   this->changeMenu(&foxHuntMenu, true);
+}
+
+// WiFi > Sniffers > OUI Scanner: pick the .csv (SD:/OUI, or the SD root), then the scan starts.
+// Built on demand like the other SD pickers, so nothing is allocated at boot.
+void MenuFunctions::buildOuiMenu() {
+  resetOwnedList(ouiMenu.list);
+  ouiMenu.name = "OUI Scanner";
+  ouiMenu.parentMenu = &wifiSnifferMenu;
+  this->addNodes(&ouiMenu, text09, TFTLIGHTGREY, 0, [this]() { this->changeMenu(ouiMenu.parentMenu, true); });
+  LinkedList<String> files;
+  oui_scan_obj.listCsvFiles(&files);
+  if (files.size() == 0)
+    this->addNodes(&ouiMenu, "No .csv in SD:/OUI", TFTORANGE, 255, [this]() { buildOuiMenu(); });
+  for (int i = 0; i < files.size(); i++) {
+    const String path = files.get(i);
+    this->addNodes(&ouiMenu, path.substring(1).c_str(), TFTCYAN, SCANNERS, [this, path]() {
+      oui_scan_obj.selectCsv(path);
+      display_obj.clearScreen();
+      this->drawStatusBar();
+      wifi_scan_obj.StartScan(WIFI_SCAN_OUI, TFT_CYAN);
+    });
+  }
+  this->changeMenu(&ouiMenu, true);
 }
 
 void MenuFunctions::buildBluetoothFoxHuntMenu() {
@@ -5321,6 +5347,11 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
         this->drawStatusBar();
         wifi_scan_obj.StartScan(WIFI_SCAN_DETECT_FOLLOW, TFT_MAGENTA);
       });
+      #ifdef HAS_SD
+        this->addNodes(menu, "OUI Scanner", TFTCYAN, SCANNERS, [this]() {
+          this->buildOuiMenu();
+        });
+      #endif
       this->addNodes(menu, "SAE Commit", TFTLIME, EAPOL, [this]() {
         display_obj.clearScreen();
         this->drawStatusBar();

@@ -1,4 +1,5 @@
 #include "CommandLine.h"
+#include "OuiScanner.h"
 #include "SdStreamProtocol.h"
 #include "BlerpCheck.h"
 #include "mbedtls/base64.h"
@@ -318,6 +319,7 @@ void CommandLine::runCommand(String input) {
     Serial.println(HELP_SCAN_ALL_CMD);
     //Serial.println(HELP_SCANSTA_CMD);
     Serial.println(HELP_SNIFF_RAW_CMD);
+    Serial.println(HELP_OUI_SCAN_CMD);
     Serial.println(HELP_SNIFF_BEACON_CMD);
     Serial.println(HELP_SNIFF_PROBE_CMD);
     Serial.println(HELP_SNIFF_PWN_CMD);
@@ -1170,6 +1172,36 @@ void CommandLine::runCommand(String input) {
       }
     }
     #endif
+    // OUI scan: WiFi + BLE devices whose MAC prefix is in a CSV on the SD card. Results land in the normal AP /
+    // station / BLE lists (list -a, list -s, ...). No -f lists the .csv files, -c clears the scanned OUIs.
+    else if (cmd_args.get(0) == OUI_SCAN_CMD) {
+      #ifdef HAS_SD
+        const int oui_f = this->argSearch(&cmd_args, "-f");
+        if (this->argSearch(&cmd_args, "-c") != -1) {
+          oui_scan_obj.clearSeen();
+          Serial.println(F("Cleared scanned OUIs"));
+        }
+        else if ((oui_f == -1) || !this->checkValueExists(&cmd_args, oui_f)) {
+          LinkedList<String> oui_files;
+          oui_scan_obj.listCsvFiles(&oui_files);
+          Serial.println(F("OUI lists on SD (start with: ouiscan -f <path>):"));
+          for (int i = 0; i < oui_files.size(); i++)
+            Serial.println(oui_files.get(i));
+        }
+        else {
+          String oui_path = cmd_args.get(oui_f + 1);
+          if (!oui_path.startsWith("/")) oui_path = "/" + oui_path;
+          if (!sd_obj.supported || !SD.exists(oui_path)) {
+            Serial.println(F("CSV not found on SD"));
+          } else {
+            oui_scan_obj.selectCsv(oui_path);
+            this->startScanFromCLI(WIFI_SCAN_OUI, TFT_CYAN, "OUI scan");
+          }
+        }
+      #else
+        Serial.println(F("OUI scan needs an SD card"));
+      #endif
+    }
     // Raw sniff
     else if (cmd_args.get(0) == SNIFF_RAW_CMD)
       this->startScanFromCLI(WIFI_SCAN_RAW_CAPTURE, TFT_WHITE, "Raw sniff");

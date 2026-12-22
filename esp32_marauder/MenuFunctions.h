@@ -205,6 +205,7 @@ class MenuFunctions
     int8_t menu_touch_button = -1;
 
     void buildWiFiFoxHuntMenu();
+    void buildOuiMenu();
     void buildBluetoothFoxHuntMenu();
     void buildBlerpMenu();
     void buildFoxTargetList(FoxHuntListKind type, int context_ap = -1);
@@ -303,6 +304,7 @@ class MenuFunctions
     Menu evilPortalMenu;
 
     Menu foxHuntMenu;
+    Menu ouiMenu;
     Menu foxSortMenu;
     Menu foxFilterMenu;
 
