@@ -45,6 +45,18 @@ static JsonObject ensureGeofenceSetting(DynamicJsonDocument& json) {
   return setting;
 }
 
+static bool ensureCensorSetting(DynamicJsonDocument& json) {
+  for (JsonObject setting : json["Settings"].as<JsonArray>())
+    if (strcmp(setting["name"] | "", "Censor") == 0) return false;
+  JsonObject setting = json["Settings"].as<JsonArray>().createNestedObject();
+  setting["name"] = "Censor";
+  setting["type"] = "bool";
+  setting["value"] = false;
+  setting["range"]["min"] = false;
+  setting["range"]["max"] = true;
+  return true;
+}
+
 static bool writeSettingsDocument(DynamicJsonDocument& json, String& cache) {
   File file = SPIFFS.open("/settings.json", FILE_WRITE);
   if (!file) return false;
@@ -118,6 +130,7 @@ bool Settings::begin() {
     ensureGeofenceSetting(jsonBuffer);
     settings_changed = true;
   }
+  if (ensureCensorSetting(jsonBuffer)) settings_changed = true;
 
   // One-time, backward-compatible migration of the previous single profile.
   JsonArray saved_wifi = saved_wifi_setting["value"].as<JsonArray>();
@@ -230,6 +243,8 @@ template <> bool Settings::loadSetting<bool>(const char* key) {
     return _cache.ForceProbe;
   if (strcmp(key, "SavePCAP") == 0)
     return _cache.SavePCAP;
+  if (strcmp(key, "Censor") == 0)
+    return _cache.Censor;
   if (strcmp(key, "EnableLED") == 0)
     return _cache.EnableLED;
   if (strcmp(key, "EPDeauth") == 0)
@@ -270,6 +285,8 @@ template <> uint8_t Settings::loadSetting<uint8_t>(const char* key) {
 
   if (strcmp(key, "SavePCAP") == 0)
     return (uint8_t)_cache.SavePCAP;
+  if (strcmp(key, "Censor") == 0)
+    return (uint8_t)_cache.Censor;
 
   if (strcmp(key, "EnableLED") == 0)
     return (uint8_t)_cache.EnableLED;
@@ -556,6 +573,12 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
     jsonBuffer["Settings"][12]["range"]["min"] = 0;
     jsonBuffer["Settings"][12]["range"]["max"] = MAX_GEOFENCES;
 
+    jsonBuffer["Settings"][13]["name"] = "Censor";
+    jsonBuffer["Settings"][13]["type"] = "bool";
+    jsonBuffer["Settings"][13]["value"] = false;
+    jsonBuffer["Settings"][13]["range"]["min"] = false;
+    jsonBuffer["Settings"][13]["range"]["max"] = true;
+
     serializeJson(jsonBuffer, settingsFile);
     serializeJson(jsonBuffer, settings_string);
   } else {
@@ -668,12 +691,8 @@ WifiCredentialSaveResult Settings::saveWifiCredential(const String& ssid, const 
   profiles[0]["ssid"] = ssid;
   profiles[0]["password"] = password;
 
-  File settings_file = SPIFFS.open("/settings.json", FILE_WRITE);
-  if (!settings_file)
+  if (!writeSettingsDocument(json, this->json_settings_string))
     return WIFI_CREDENTIAL_ERROR;
-  serializeJson(json, settings_file);
-  settings_file.close();
-  serializeJson(json, this->json_settings_string);
   return result;
 }
 
@@ -687,13 +706,7 @@ bool Settings::removeSavedWifiCredential(uint8_t index) {
     return false;
   profiles.remove(index);
 
-  File settings_file = SPIFFS.open("/settings.json", FILE_WRITE);
-  if (!settings_file)
-    return false;
-  serializeJson(json, settings_file);
-  settings_file.close();
-  serializeJson(json, this->json_settings_string);
-  return true;
+  return writeSettingsDocument(json, this->json_settings_string);
 }
 
 bool Settings::markSavedWifiSuccessful(uint8_t index) {

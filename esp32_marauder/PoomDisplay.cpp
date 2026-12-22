@@ -131,11 +131,32 @@ size_t PoomDisplay::write(uint8_t value) {
   return 1;
 }
 
-int16_t PoomDisplay::drawString(const String &text, int32_t x, int32_t y, uint8_t) { setCursor(x, y); print(text); return textWidth(text); }
+int16_t PoomDisplay::drawString(const String &text, int32_t x, int32_t y, uint8_t) {
+  const int16_t width = textWidth(text);
+  if (text_datum_ % 3 == 1) x -= width / 2;
+  else if (text_datum_ % 3 == 2) x -= width;
+  if (text_datum_ >= ML_DATUM && text_datum_ <= MR_DATUM) y -= 4 * text_size_;
+  else if (text_datum_ >= BL_DATUM) y -= 8 * text_size_;
+  setCursor(x, y);
+  print(text);
+  return width;
+}
 int16_t PoomDisplay::drawString(const char *text, int32_t x, int32_t y, uint8_t) { return drawString(String(text), x, y); }
-int16_t PoomDisplay::drawCentreString(const String &text, int32_t x, int32_t y, uint8_t font) { return drawString(text, x - textWidth(text, font) / 2, y, font); }
+int16_t PoomDisplay::drawCentreString(const String &text, int32_t x, int32_t y, uint8_t font) {
+  const uint8_t previous_datum = text_datum_;
+  text_datum_ = TL_DATUM;
+  const int16_t width = drawString(text, x - textWidth(text, font) / 2, y, font);
+  text_datum_ = previous_datum;
+  return width;
+}
 int16_t PoomDisplay::drawCentreString(const char *text, int32_t x, int32_t y, uint8_t font) { return drawCentreString(String(text), x, y, font); }
-int16_t PoomDisplay::drawRightString(const String &text, int32_t x, int32_t y, uint8_t font) { return drawString(text, x - textWidth(text, font), y, font); }
+int16_t PoomDisplay::drawRightString(const String &text, int32_t x, int32_t y, uint8_t font) {
+  const uint8_t previous_datum = text_datum_;
+  text_datum_ = TL_DATUM;
+  const int16_t width = drawString(text, x - textWidth(text, font), y, font);
+  text_datum_ = previous_datum;
+  return width;
+}
 int16_t PoomDisplay::drawRightString(const char *text, int32_t x, int32_t y, uint8_t font) { return drawRightString(String(text), x, y, font); }
 
 void PoomButton::initButton(PoomDisplay *gfx, int16_t x, int16_t y, uint16_t w, uint16_t h,

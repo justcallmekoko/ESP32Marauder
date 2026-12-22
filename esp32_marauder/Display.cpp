@@ -2,8 +2,13 @@
 #include "BootSplashBitmap.h"
 #include "DisplayLine.h"
 #include "lang_var.h"
+#if defined(HAS_TOUCH) && defined(HAS_ILI9341) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
+  #include <Preferences.h>
+#endif
 
 #ifdef HAS_SCREEN
+
+extern void backlightOn();
 
 namespace {
 
@@ -91,7 +96,45 @@ uint8_t Display::updateTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
         // FT6336 capacitive touch: rotation-aware + edge exclusion
         {
           uint16_t raw_x, raw_y;
-          if (!ft6336_read_raw(&raw_x, &raw_y)) return 0;
+          const int8_t touch_state = ft6336_read_raw(&raw_x, &raw_y);
+          if (touch_state == 1) this->last_touch_ms = millis();
+          if (touch_state != 1) {
+            #ifdef MARAUDER_M5STACK_CORE2_AWS
+              // Only bridge I2C transport errors. A confirmed zero-touch
+              // status is a real release and must not delay the next tap.
+              if (touch_state < 0 && core2_front_button >= 0 &&
+                  millis() - core2_front_button_seen < 250) {
+                *x = TFT_WIDTH / 2;
+                *y = TFT_HEIGHT / 3 * core2_front_button + (TFT_HEIGHT / 6);
+                return 1;
+              }
+              core2_front_button = -1;
+            #endif
+            return 0;
+          }
+
+          #ifdef MARAUDER_M5STACK_CORE2_AWS
+            // Core2 reports its LCD in landscape coordinates. The lower
+            // 40-pixel touch-only strip implements the three front buttons.
+            if (raw_y >= 240 && raw_y < 280) {
+              if (core2_full_touch_input) return 0;
+              uint8_t button = raw_x < 120 ? UP_BUTTON :
+                               raw_x < 220 ? SELECT_BUTTON : DOWN_BUTTON;
+              core2_front_button = button;
+              core2_front_button_seen = millis();
+              *x = TFT_WIDTH / 2;
+              *y = TFT_HEIGHT / 3 * button + (TFT_HEIGHT / 6);
+              return 1;
+            }
+            core2_front_button = -1;
+            // Normal operation deliberately ignores the LCD surface. It is
+            // enabled only while the fallback on-screen keyboard is active.
+            if (!core2_full_touch_input) return 0;
+            if (raw_x >= SCREEN_WIDTH || raw_y >= SCREEN_HEIGHT) return 0;
+            *x = raw_x;
+            *y = raw_y;
+            return 1;
+          #endif
 
           // Discard touches within PANCAKE_TOUCH_MARGIN pixels of any panel edge
           #define PANCAKE_PANEL_W TFT_WIDTH
@@ -196,10 +239,7 @@ bool Display::isTouchHeld(uint16_t threshold) {
 
 void Display::init() {
   tft.init();
-
-  #if defined(HAS_DUAL_BAND) && !defined(MARAUDER_MINI_V3) && !defined(MARAUDER_POOM)
-    digitalWrite(TFT_BL, HIGH);
-  #endif
+  backlightOn();
 }
 
 void Display::setCalData(bool landscape) {
@@ -216,6 +256,19 @@ void Display::setCalData(bool landscape) {
         uint16_t calData[5] = { 339, 3470, 237, 3438, 2 }; // tft.setRotation(0); // Portrait with DIY TFT
       #endif
       #ifdef HAS_ILI9341
+        #if defined(HAS_TOUCH) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
+          Preferences prefs;
+          uint16_t saved[5];
+          if (prefs.begin("touchcal", true)) {
+            if (prefs.getBytesLength("portrait") == sizeof(saved) &&
+                prefs.getBytes("portrait", saved, sizeof(saved)) == sizeof(saved) &&
+                saved[0] > 0 && saved[0] < 4096 && saved[1] >= 100 && saved[1] < 4096 &&
+                saved[2] > 0 && saved[2] < 4096 && saved[3] >= 100 && saved[3] < 4096 &&
+                saved[4] <= 7)
+              memcpy(calData, saved, sizeof(saved));
+            prefs.end();
+          }
+        #endif
         tft.setTouch(calData);
       #endif
     }
@@ -230,9 +283,60 @@ void Display::setCalData(bool landscape) {
         uint16_t calData[5] = { 213, 3469, 320, 3446, 1 }; // Landscape TFT DIY
       #endif
       #ifdef HAS_ILI9341
+        #if defined(HAS_TOUCH) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
+          Preferences prefs;
+          uint16_t saved[5];
+          if (prefs.begin("touchcal", true)) {
+            if (prefs.getBytesLength("landscape") == sizeof(saved) &&
+                prefs.getBytes("landscape", saved, sizeof(saved)) == sizeof(saved) &&
+                saved[0] > 0 && saved[0] < 4096 && saved[1] >= 100 && saved[1] < 4096 &&
+                saved[2] > 0 && saved[2] < 4096 && saved[3] >= 100 && saved[3] < 4096 &&
+                saved[4] <= 7)
+              memcpy(calData, saved, sizeof(saved));
+            prefs.end();
+          }
+        #endif
         tft.setTouch(calData);
       #endif
     }
+  #endif
+}
+
+bool Display::calibrateTouch() {
+  #if defined(HAS_TOUCH) && defined(HAS_ILI9341) && !defined(HAS_CYD_TOUCH) && !defined(HAS_CAP_TOUCH)
+    const bool landscape = tft.getRotation() & 1;
+    const char* key = landscape ? "landscape" : "portrait";
+    uint16_t measured[5] = {};
+    tft.fillScreen(TFT_BLACK);
+    tft.setFreeFont(NULL);
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawCentreString("TOUCH EACH CORNER", tft.width() / 2, tft.height() / 2, 2);
+    delay(750);
+    tft.calibrateTouch(measured, TFT_CYAN, TFT_BLACK, 15);
+    const bool valid = measured[0] > 0 && measured[0] < 4096 &&
+                       measured[1] >= 100 && measured[1] < 4096 &&
+                       measured[2] > 0 && measured[2] < 4096 &&
+                       measured[3] >= 100 && measured[3] < 4096 &&
+                       measured[4] <= 7;
+    bool saved = false;
+    if (valid) {
+      Preferences prefs;
+      if (prefs.begin("touchcal", false)) {
+        saved = prefs.putBytes(key, measured, sizeof(measured)) == sizeof(measured);
+        prefs.end();
+      }
+    }
+    if (saved) tft.setTouch(measured);
+    else setCalData(landscape);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(saved ? TFT_GREEN : TFT_RED, TFT_BLACK);
+    tft.drawCentreString(saved ? "CALIBRATION SAVED" : "CALIBRATION FAILED",
+                         tft.width() / 2, tft.height() / 2, 2);
+    delay(1200);
+    return saved;
+  #else
+    return false;
   #endif
 }
 
@@ -300,7 +404,7 @@ void Display::drawBootSplash() {
     tft.display(true);
     return;
   #endif
-  #ifdef MARAUDER_CYD_3_5_INCH
+  #if defined(MARAUDER_CYD_3_5_INCH) || defined(MARAUDER_PANCAKE)
     constexpr bool half_scale_logo = true;
   #else
     constexpr bool half_scale_logo = false;
@@ -630,8 +734,8 @@ void Display::twoPartDisplay(String center_text)
 void Display::touchToExit()
 {
   tft.setTextColor(TFT_BLACK, TFT_LIGHTGREY);
-  tft.fillRect(0,32,HEIGHT_1,16, TFT_LIGHTGREY);
-  tft.drawCentreString(text11,TFT_WIDTH / 2,32,2);
+  tft.fillRect(0, 32, SCREEN_WIDTH, 16, TFT_LIGHTGREY);
+  tft.drawCentreString(text11, SCREEN_WIDTH / 2, 32, 2);
 }
 
 
@@ -699,6 +803,20 @@ void Display::processAndPrintString(TFT_eSPI& tft, const String& originalString)
   // Set text color and print the string
   tft.setTextColor(text_color, background_color);
   tft.print(line);
+}
+
+bool Display::queueLine(const String& line) {
+  if (display_buffer == nullptr) return false;
+  if (!display_queue_pressure.allow(display_buffer->size())) return false;
+  if (!marauder::RuntimeMemoryGuard::instance().allow(line.length() + 48))
+    return false;
+  return display_buffer->add(line);
+}
+
+bool Display::queueCriticalLine(const String& line) {
+  if (display_buffer == nullptr) return false;
+  if (!display_queue_pressure.allow(display_buffer->size())) return false;
+  return display_buffer->add(line);
 }
 
 void Display::displayBuffer(bool do_clear)

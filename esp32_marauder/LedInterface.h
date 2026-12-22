@@ -9,6 +9,8 @@
 #ifdef HAS_NEOPIXEL_LED
   #ifdef MARAUDER_POOM
     #include "PoomWs2812.h"
+  #elif defined(MARAUDER_C5)
+    #include "Ws2812c2020V6.h"
   #else
     #include <Adafruit_NeoPixel.h>
   #endif
@@ -28,6 +30,8 @@ extern Settings settings_obj;
 #ifdef HAS_NEOPIXEL_LED
   #ifdef MARAUDER_POOM
     extern PoomWs2812 strip;
+  #elif defined(MARAUDER_C5)
+    extern Ws2812c2020V6 strip;
   #else
     extern Adafruit_NeoPixel strip;
   #endif

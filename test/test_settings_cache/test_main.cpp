@@ -76,7 +76,19 @@ void test_unknown_key_is_noop() {
   TEST_ASSERT_FALSE(applyCachedString(c, "Nonexistent", String("x")));
 }
 
-// 7. String fields round-trip empty and non-ASCII values without truncation.
+// 7. Censor is off by default and stays in sync on both the parse and save paths.
+void test_censor_parses_and_syncs() {
+  SettingsCache parsed;
+  TEST_ASSERT_FALSE(parsed.Censor);
+  TEST_ASSERT_TRUE(buildSettingsCache("{\"Settings\":[{\"name\":\"Censor\",\"value\":true}]}", parsed, kJsonCapacity));
+  TEST_ASSERT_TRUE(parsed.Censor);
+
+  SettingsCache synced;
+  TEST_ASSERT_TRUE(applyCachedBool(synced, "Censor", true));
+  TEST_ASSERT_TRUE(synced.Censor);
+}
+
+// 8. String fields round-trip empty and non-ASCII values without truncation.
 void test_string_fields_roundtrip_empty_and_utf() {
   SettingsCache c;
   TEST_ASSERT_TRUE(buildSettingsCache(
@@ -94,6 +106,7 @@ int main(int, char**) {
   RUN_TEST(test_bool_values_parse_from_multiple_forms);
   RUN_TEST(test_save_sync_matches_rebuild);
   RUN_TEST(test_unknown_key_is_noop);
+  RUN_TEST(test_censor_parses_and_syncs);
   RUN_TEST(test_string_fields_roundtrip_empty_and_utf);
   return UNITY_END();
 }

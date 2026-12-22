@@ -22,6 +22,8 @@ bool buildSettingsCache(const char* json, SettingsCache& out, size_t jsonCapacit
       out.ForceProbe = entry["value"].as<bool>();
     else if (strcmp(name, "SavePCAP") == 0)
       out.SavePCAP = entry["value"].as<bool>();
+    else if (strcmp(name, "Censor") == 0)
+      out.Censor = entry["value"].as<bool>();
     else if (strcmp(name, "EnableLED") == 0)
       out.EnableLED = entry["value"].as<bool>();
     else if (strcmp(name, "EPDeauth") == 0)
@@ -47,6 +49,7 @@ bool applyCachedBool(SettingsCache& cache, const char* key, bool value) {
   if (strcmp(key, "ForcePMKID") == 0)      cache.ForcePMKID = value;
   else if (strcmp(key, "ForceProbe") == 0) cache.ForceProbe = value;
   else if (strcmp(key, "SavePCAP") == 0)   cache.SavePCAP = value;
+  else if (strcmp(key, "Censor") == 0)     cache.Censor = value;
   else if (strcmp(key, "EnableLED") == 0)  cache.EnableLED = value;
   else if (strcmp(key, "EPDeauth") == 0)   cache.EPDeauth = value;
   else if (strcmp(key, "ChanHop") == 0)    cache.ChanHop = value;
