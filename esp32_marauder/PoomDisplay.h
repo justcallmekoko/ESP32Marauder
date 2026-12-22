@@ -61,6 +61,10 @@ class PoomDisplay : public Print {
   void setTextColor(uint16_t fg, uint16_t bg = TFT_BLACK);
   void setTextColor(uint16_t fg, uint16_t bg, bool) { setTextColor(fg, bg); }
   void setTextSize(uint8_t size);
+  void setTextDatum(uint8_t datum) { text_datum_ = datum; }
+  static uint16_t color565(uint8_t red, uint8_t green, uint8_t blue) {
+    return ((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3);
+  }
   void setTextFont(uint8_t) {}
   void setFreeFont(const void *) {}
   void setTextWrap(bool wrap_x, bool wrap_y = false);
@@ -87,6 +91,7 @@ class PoomDisplay : public Print {
   uint16_t text_fg_ = TFT_WHITE;
   uint16_t text_bg_ = TFT_BLACK;
   uint8_t text_size_ = 1;
+  uint8_t text_datum_ = TL_DATUM;
   uint8_t rotation_ = 0;
   bool wrap_x_ = true;
   bool wrap_y_ = false;

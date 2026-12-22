@@ -220,6 +220,8 @@
     #define USE_SD
     #define HAS_TEMP_SENSOR
     #define HAS_GPS
+    #define HAS_NIMBLE_2
+    #define HAS_IDF_3
     #define HAS_DIRECT_UPLOAD
   #endif
 
@@ -409,7 +411,8 @@
     #define HAS_TEMP_SENSOR
     #define HAS_GPS
     #define HAS_CYD_TOUCH
-    //#define HAS_NIMBLE_2
+    #define HAS_NIMBLE_2
+    #define HAS_IDF_3
     #define HAS_DIRECT_UPLOAD
   #endif
 
@@ -455,7 +458,8 @@
     //#define HAS_CYD_TOUCH
     #define HAS_SEPARATE_SD
     #define HAS_CYD_PORTRAIT
-    //#define HAS_NIMBLE_2
+    #define HAS_NIMBLE_2
+    #define HAS_IDF_3
     #define HAS_DIRECT_UPLOAD
   #endif
 
@@ -476,7 +480,8 @@
     #define HAS_TEMP_SENSOR
     #define HAS_GPS
     //#define HAS_CYD_TOUCH
-    //#define HAS_NIMBLE_2
+    #define HAS_NIMBLE_2
+    #define HAS_IDF_3
     #define HAS_DIRECT_UPLOAD
   #endif
 
@@ -541,6 +546,8 @@
     //#define HAS_PWR_MGMT
     //#define HAS_SCREEN
     #define HAS_GPS
+    #define HAS_NIMBLE_2
+    #define HAS_IDF_3
     #define HAS_SD
     #define USE_SD
     //#define HAS_PSRAM
