@@ -32,7 +32,8 @@ void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
   Serial.println(fileName);
   
   file = fs->open(fileName, FILE_WRITE);
-  file.close();
+  if (file) file.close();
+  else storageError = true;
 }
 
 void Buffer::open(bool is_pcap){
@@ -59,6 +60,7 @@ void Buffer::setDirectory(const char* path) {
 }
 
 void Buffer::openFile(const char* file_name, fs::FS* fs, bool serial, bool is_pcap, bool is_gpx) {
+  storageError = false;
   bool save_pcap = settings_obj.loadSetting<bool>("SavePCAP");
   if (!save_pcap) {
     this->fs = NULL;
@@ -253,9 +255,12 @@ void Buffer::save() {
       if (!fileOpenAttempted) {
         output = fs->open(fileName, FILE_APPEND);
         fileOpenAttempted = true;
-        if (!output) Serial.println(text02+fileName+"'");
+        if (!output) {
+          storageError = true;
+          Serial.println(text02+fileName+"'");
+        }
       }
-      if (output) output.write(data, len);
+      if (output && output.write(data, len) != len) storageError = true;
     }
 
     portENTER_CRITICAL(&bufferMux);

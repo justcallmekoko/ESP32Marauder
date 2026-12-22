@@ -42,7 +42,7 @@ struct File {
   bool opened;
   explicit File(bool valid = false) : opened(valid) {}
   explicit operator bool() const { return opened; }
-  void write(const uint8_t* data, size_t length) {
+  size_t write(const uint8_t* data, size_t length) {
     assert(lock_depth == 0);
     assert(opened);
     if (during_write) {
@@ -51,6 +51,7 @@ struct File {
       callback();
     }
     disk.insert(disk.end(), data, data + length);
+    return length;
   }
   void close() {
     assert(lock_depth == 0);

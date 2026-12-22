@@ -6595,6 +6595,7 @@ void WiFiScan::renderWardriveGeofenceState() {
     #ifdef HAS_FULL_SCREEN
       display_obj.tft.fillRect(0, 16, SCREEN_WIDTH, 16, TFT_GREEN);
       display_obj.tft.drawCentreString("Wardrive", SCREEN_WIDTH / 2, 16, 2);
+      this->drawWardriveSdBadge();
     #endif
     display_obj.tft.setFreeFont(NULL);
     display_obj.tft.setTextSize(1);
@@ -6631,6 +6632,43 @@ void WiFiScan::drawWardriveGeofenceBadge() {
     display_obj.tft.setTextColor(color, badge_background);
     display_obj.tft.setCursor(3, badge_y + 2);
     display_obj.tft.print(label);
+  #endif
+}
+
+void WiFiScan::drawWardriveSdBadge() {
+  #if defined(HAS_SCREEN) && defined(HAS_FULL_SCREEN) && SCREEN_WIDTH >= 240
+    const char* label = "SD OFF";
+    uint16_t color = TFT_ORANGE;
+    #ifdef HAS_SD
+      if (!sd_obj.supported) {
+        label = "NO SD";
+        color = TFT_RED;
+      } else if (!settings_obj.loadSetting<bool>("SavePCAP")) {
+        label = "SD OFF";
+      } else if (buffer_obj.hasStorageError()) {
+        label = "SD ERR";
+        color = TFT_RED;
+      } else if (buffer_obj.isLoggingToStorage()) {
+        label = "SD REC";
+        color = TFT_GREEN;
+      } else {
+        label = "SD WAIT";
+      }
+    #endif
+
+    auto& tft = display_obj.tft;
+    const int16_t x = SCREEN_WIDTH - 67;
+    const int16_t y = 18;
+    const uint16_t background = tft.color565(27, 32, 39);
+    tft.fillRect(x, y, 63, 12, background);
+    tft.drawRect(x, y, 63, 12, color);
+    tft.drawRect(x + 4, y + 2, 8, 8, color);
+    tft.drawFastHLine(x + 6, y + 4, 4, color);
+    tft.setFreeFont(NULL);
+    tft.setTextSize(1);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(color, background);
+    tft.drawString(label, x + 17, y + 2, 1);
   #endif
 }
 
@@ -6943,6 +6981,7 @@ void WiFiScan::displayWardriveStats() {
       tft.setFreeFont(NULL);
       #endif
       this->drawWardriveGeofenceBadge();
+      this->drawWardriveSdBadge();
       #else
       uint8_t line_count = 0;
       display_obj.tft.fillRect(0,
@@ -7051,6 +7090,7 @@ void WiFiScan::RunBeaconScan(uint8_t scan_mode, uint16_t color) {
         for (int i = 0; i < mac_history_len; ++i)
           memset(mac_history[i].bytes, 0, sizeof(mac_history[i].bytes));
         display_obj.tft.drawCentreString("Wardrive", SCREEN_WIDTH / 2, 16, 2);
+        this->drawWardriveSdBadge();
       }
       #ifdef HAS_ILI9341
         if (scan_mode != WIFI_SCAN_AP)
