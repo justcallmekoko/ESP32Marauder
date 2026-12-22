@@ -26,6 +26,8 @@ class Buffer {
     void append(String log);
     void save();
     String getFileName();
+    bool isLoggingToStorage() const { return fs && writing && !storageError; }
+    bool hasStorageError() const { return storageError; }
     void setDirectory(const char* path);
   private:
     void createFile(const char* name, bool is_pcap, bool is_gpx = false);
@@ -55,6 +57,7 @@ class Buffer {
     File file;
     fs::FS* fs;
     bool serial;
+    bool storageError = false;
 };
 
 #endif
