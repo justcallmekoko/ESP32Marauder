@@ -39,11 +39,7 @@ extern Buffer buffer_obj;
 
 extern char apName[MAX_AP_NAME_SIZE];
 
-#ifndef HAS_PSRAM
-  char index_html[MAX_HTML_SIZE] = "TEST";
-#else
-  extern char* index_html;
-#endif
+extern char* index_html;
 
 struct ssid {
   String essid;
@@ -57,6 +53,7 @@ struct AccessPoint {
   uint8_t channel;
   uint8_t bssid[6];
   bool selected;
+  uint8_t attack_scope = 0;
  // LinkedList<char>* beacon;
   char beacon[2];
   int8_t rssi;
@@ -69,6 +66,7 @@ struct AccessPoint {
   bool has_msg_2;
   bool has_msg_3;
   bool has_msg_4;
+  uint32_t last_seen_ms;
 };
 
 class CaptiveRequestHandler : public AsyncWebHandler {
@@ -79,7 +77,7 @@ public:
   bool canHandle(AsyncWebServerRequest *request) { return true; }
 
   void handleRequest(AsyncWebServerRequest *request) {
-    request->send_P(200, "text/html", index_html);
+    request->send(200, "text/html", index_html ? index_html : "");
   }
 };
 
@@ -107,8 +105,6 @@ class EvilPortal {
     void sendToDisplay(String msg);
 
   public:
-    EvilPortal();
-
     int ap_index = -1;
 
     String target_html_name = "index.html";
@@ -123,6 +119,7 @@ class EvilPortal {
     String get_user_name();
     String get_password();
     bool setAP(String essid);
+    bool setAPFromConfig();
     void setup();
     bool begin(LinkedList<ssid>* ssids, LinkedList<AccessPoint>* access_points);
     void main(uint8_t scan_mode);
