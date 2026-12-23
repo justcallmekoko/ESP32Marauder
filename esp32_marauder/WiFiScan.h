@@ -1208,12 +1208,12 @@ class WiFiScan
     #endif
     bool filterActive();
     bool RunGPSInfo(bool tracker = false, bool display = true, bool poi = false);
-    void logPoint(String lat, String lon, float alt, String datetime, bool poi = false);
+    bool logPoint(String lat, String lon, float alt, String datetime, bool poi = false);
     void setMac();
     void renderRawStats();
     void renderPacketRate();
     void displayAnalyzerString(String str);
-    String security_int_to_string(int security_type);
+    const char* security_int_to_string(int security_type);
     void RunSetup();
     int clearList(uint8_t list_type);
     bool addSSID(String essid);

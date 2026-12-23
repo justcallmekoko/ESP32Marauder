@@ -778,10 +778,18 @@ extern "C" {
                     display_string.concat(F(" | GPS: No Fix"));
                   }
 
-                  String wardrive_line = (String)advertisedDevice->getAddress().toString().c_str() + ",,[BLE]," + gps_obj.getDatetime() + ",0,0," + (String)advertisedDevice->getRSSI() + "," + gps_obj.getLat() + "," + gps_obj.getLon() + "," + gps_obj.getAlt() + "," + gps_obj.getAccuracy() + ",,0,BLE\n";
-                  Serial.print(wardrive_line);
+                  char wardrive_line[WIGLE_ROW_SIZE];
+                  const bool row_fits = formatWigleBleRow(
+                    wardrive_line, sizeof(wardrive_line),
+                    advertisedDevice->getAddress().toString().c_str(), gps_obj.getDatetime().c_str(), advertisedDevice->getRSSI(),
+                    gps_obj.getLat().c_str(), gps_obj.getLon().c_str(),
+                    gps_obj.getAlt(), gps_obj.getAccuracy());
+                  if (row_fits)
+                    Serial.print(wardrive_line);
+                  else
+                    Serial.println(F("Wardrive row too long, skipped"));
 
-                  if (do_save && !wifi_scan_obj.isGeofencePaused())
+                  if (row_fits && do_save && !wifi_scan_obj.isGeofencePaused())
                     buffer_obj.append(wardrive_line);
 
                   wifi_scan_obj.save_mac(mac_char);
@@ -1522,10 +1530,18 @@ extern "C" {
                   if (gps_obj.getFixStatus())
                     do_save = true;
 
-                  String wardrive_line = (String)mac + ",,[BLE]," + gps_obj.getDatetime() + ",0,0," + (String)rssi + "," + gps_obj.getLat() + "," + gps_obj.getLon() + "," + gps_obj.getAlt() + "," + gps_obj.getAccuracy() + ",,0,BLE\n";
-                  Serial.print(wardrive_line);
+                  char wardrive_line[WIGLE_ROW_SIZE];
+                  const bool row_fits = formatWigleBleRow(
+                    wardrive_line, sizeof(wardrive_line),
+                    mac.c_str(), gps_obj.getDatetime().c_str(), rssi,
+                    gps_obj.getLat().c_str(), gps_obj.getLon().c_str(),
+                    gps_obj.getAlt(), gps_obj.getAccuracy());
+                  if (row_fits)
+                    Serial.print(wardrive_line);
+                  else
+                    Serial.println(F("Wardrive row too long, skipped"));
 
-                  if (do_save && !wifi_scan_obj.isGeofencePaused())
+                  if (row_fits && do_save && !wifi_scan_obj.isGeofencePaused())
                     buffer_obj.append(wardrive_line);
                     
                   wifi_scan_obj.save_mac(mac_char);
@@ -3750,58 +3766,44 @@ void WiFiScan::save_mac(unsigned char* mac) {
   this->mac_history_cursor++;
 }
 
-String WiFiScan::security_int_to_string(int security_type) {
+const char* WiFiScan::security_int_to_string(int security_type) {
   //Provide a security type int from WiFi.encryptionType(i) to convert it to a String which Wigle CSV expects.
-  String authtype = "";
-
   switch (security_type) {
     case WIFI_AUTH_OPEN:
-      authtype = "[OPEN]";
-      break;
+      return "[OPEN]";
   
     case WIFI_AUTH_WEP:
-      authtype = "[WEP]";
-      break;
+      return "[WEP]";
   
     case WIFI_AUTH_WPA_PSK:
-      authtype = "[WPA_PSK]";
-      break;
+      return "[WPA_PSK]";
   
     case WIFI_AUTH_WPA2_PSK:
-      authtype = "[WPA2_PSK]";
-      break;
+      return "[WPA2_PSK]";
   
     case WIFI_AUTH_WPA_WPA2_PSK:
-      authtype = "[WPA_WPA2_PSK]";
-      break;
+      return "[WPA_WPA2_PSK]";
   
     case WIFI_AUTH_WPA2_ENTERPRISE:
-      authtype = "[WPA2]";
-      break;
+      return "[WPA2]";
 
     //Requires at least v2.0.0 of https://github.com/espressif/arduino-esp32/
     case WIFI_AUTH_WPA3_PSK:
-      authtype = "[WPA3_PSK]";
-      break;
+      return "[WPA3_PSK]";
 
     #ifdef HAS_IDF_3
     case WIFI_AUTH_WPA3_ENTERPRISE:
-      authtype = "[WPA3]";
-      break;
+      return "[WPA3]";
     #endif
     case WIFI_AUTH_WPA2_WPA3_PSK:
-      authtype = "[WPA2_WPA3_PSK]";
-      break;
+      return "[WPA2_WPA3_PSK]";
 
     case WIFI_AUTH_WAPI_PSK:
-      authtype = "[WAPI_PSK]";
-      break;
+      return "[WAPI_PSK]";
         
     default:
-      authtype = "[UNDEFINED]";
+      return "[UNDEFINED]";
   }
-
-  return authtype;
 }
 
 void WiFiScan::startPcap(const char* file_name) {
@@ -3856,7 +3858,8 @@ void WiFiScan::setupScanDisplayArea(uint16_t background, uint16_t color) {
 }
 
 void WiFiScan::writeNetworkInfo() {
-  buffer_obj.append("\nSSID: " + (String)this->connected_network);
+  buffer_obj.append("\nSSID: ");
+  buffer_obj.append(this->connected_network.c_str());
   buffer_obj.append("\nIP address: ");
   buffer_obj.append(this->ip_addr.toString());
   buffer_obj.append("\nGateway: ");
@@ -3864,7 +3867,7 @@ void WiFiScan::writeNetworkInfo() {
   buffer_obj.append("\nNetmask: ");
   buffer_obj.append(this->subnet.toString());
   buffer_obj.append("\nMAC: ");
-  buffer_obj.append((String)WiFi.macAddress());
+  buffer_obj.append(WiFi.macAddress());
   buffer_obj.append("\n");
 }
 
@@ -4553,21 +4556,25 @@ void WiFiScan::RunGenerateSSIDs(int count) {
   #endif
 }
 
-void WiFiScan::logPoint(String lat, String lon, float alt, String datetime, bool poi) {
+bool WiFiScan::logPoint(String lat, String lon, float alt, String datetime, bool poi) {
   datetime.replace(" ", "T");
   datetime += "Z";
 
-  if (!poi)
-    buffer_obj.append("    <trkpt lat=\"" + lat + "\" lon=\"" + lon + "\">\n");
-  else
-    buffer_obj.append("    <wpt lat=\"" + lat + "\" lon=\"" + lon + "\">\n");
-  buffer_obj.append("      <ele>" + String(alt, 2) + "</ele>\n");
-  buffer_obj.append("      <time>" + datetime + "</time>\n");
-  if (!poi)
-    buffer_obj.append("    </trkpt>\n");
-  else
-    buffer_obj.append("    </wpt>\n");
+  char gpx_buf[256];
+  const int gpx_len = snprintf(gpx_buf, sizeof(gpx_buf),
+           "    <%s lat=\"%s\" lon=\"%s\">\n"
+           "      <ele>%.2f</ele>\n"
+           "      <time>%s</time>\n"
+           "    </%s>\n",
+           poi ? "wpt" : "trkpt", lat.c_str(), lon.c_str(),
+           alt, datetime.c_str(), poi ? "wpt" : "trkpt");
+  if (!formatFits(gpx_len, sizeof(gpx_buf))) {
+    Serial.println(F("GPX point too long, skipped"));
+    return false;
+  }
+  buffer_obj.append(gpx_buf);
   //gpxFile.flush();
+  return true;
 }
 
 void WiFiScan::writeHeader(bool poi) {
@@ -4610,8 +4617,10 @@ bool WiFiScan::RunGPSInfo(bool tracker, bool display, bool poi) {
 
     if (tracker) {
       if (gps_obj.getFixStatus()) {
-        this->logPoint(gps_obj.getLat(), gps_obj.getLon(), gps_obj.getAlt(), gps_obj.getDatetime(), poi);
-        if (!poi) {
+        const bool logged = this->logPoint(gps_obj.getLat(), gps_obj.getLon(), gps_obj.getAlt(), gps_obj.getDatetime(), poi);
+        if (!logged)
+          return_val = false;
+        else if (!poi) {
           this->gps_tracker_stats.update(gps_obj.getLatInt(), gps_obj.getLonInt(),
                                          gps_obj.getAccuracy(), now_ms);
         }
@@ -6420,22 +6429,23 @@ void WiFiScan::executeWarDrive() {
           String ssid = WiFi.SSID(i);
           ssid.replace(",", "_");
 
-          String wardrive_line =
-            WiFi.BSSIDstr(i) + "," +
-            ssid + "," +
-            this->security_int_to_string(WiFi.encryptionType(i)) + "," +
-            gps_obj.getDatetime() + "," +
-            (String)channel + "," +
-            (String)wigleFrequencyMHz(channel) + "," +
-            (String)WiFi.RSSI(i) + "," +
-            gps_obj.getLat() + "," +
-            gps_obj.getLon() + "," +
-            gps_obj.getAlt() + "," +
-            gps_obj.getAccuracy() + ",,0,WIFI\n";
+          char wardrive_line[WIGLE_ROW_SIZE];
+          const bool row_fits = formatWigleWifiRow(
+            wardrive_line, sizeof(wardrive_line),
+            this_bssid, ssid.c_str(), this->security_int_to_string(WiFi.encryptionType(i)),
+            gps_obj.getDatetime().c_str(), channel, WiFi.RSSI(i),
+            gps_obj.getLat().c_str(), gps_obj.getLon().c_str(),
+            gps_obj.getAlt(), gps_obj.getAccuracy());
 
-          Serial.print((String)this->mac_history_cursor + " | " + wardrive_line);
+          if (row_fits) {
+            Serial.print(this->mac_history_cursor);
+            Serial.print(F(" | "));
+            Serial.print(wardrive_line);
+          }
+          else
+            Serial.println(F("Wardrive row too long, skipped"));
 
-          if (do_save) {
+          if (row_fits && do_save) {
             buffer_obj.append(wardrive_line);
           }
 
