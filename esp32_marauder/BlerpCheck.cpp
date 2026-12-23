@@ -639,7 +639,9 @@ void BlerpChecker::drawScreen() {
   tft.setFreeFont(NULL);
   tft.setTextSize(1);
   tft.setTextWrap(false);
+  #ifndef MARAUDER_POOM
   tft.setTextDatum(TL_DATUM);
+  #endif
   tft.fillRect(0, ui_layout.header_y, ui_layout.width,
                ui_layout.height - ui_layout.header_y, TFT_BLACK);
   tft.fillRect(0, ui_layout.header_y, ui_layout.width,
@@ -658,7 +660,9 @@ void BlerpChecker::drawActivity(const char* phase) {
   TFT_eSPI& tft = display_obj.tft;
   tft.setFreeFont(NULL);
   tft.setTextSize(1);
+  #ifndef MARAUDER_POOM
   tft.setTextDatum(TL_DATUM);
+  #endif
   const bool tiny = ui_layout.height < 100;
   const bool roomy = ui_layout.height >= 200;
   const uint16_t panel = 0x18C3;  // dark slate, distinct from the list
@@ -713,7 +717,9 @@ void BlerpChecker::drawFindings() {
   TFT_eSPI& tft = display_obj.tft;
   tft.setFreeFont(NULL);
   tft.setTextSize(1);
+  #ifndef MARAUDER_POOM
   tft.setTextDatum(TL_DATUM);
+  #endif
   if (ui_layout.findings_h > 0) {
     tft.fillRect(0, ui_layout.findings_y, ui_layout.width,
                  ui_layout.findings_h, 0x3186);
@@ -764,7 +770,9 @@ void BlerpChecker::drawFooter() {
   TFT_eSPI& tft = display_obj.tft;
   tft.setFreeFont(NULL);
   tft.setTextSize(1);
+  #ifndef MARAUDER_POOM
   tft.setTextDatum(TL_DATUM);
+  #endif
   tft.fillRect(0, ui_layout.footer_y, ui_layout.width,
                ui_layout.height - ui_layout.footer_y, 0x3186);
   tft.setTextColor(TFT_WHITE, 0x3186);

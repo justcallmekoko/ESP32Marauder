@@ -531,6 +531,7 @@ class WiFiScan
     bool updateGeofenceState(bool force = false);
     void renderWardriveGeofenceState();
     void drawWardriveGeofenceBadge();
+    void drawWardriveSdBadge();
 
     //int num_beacon = 0; // GREEN
     //int num_probe = 0; // BLUE
