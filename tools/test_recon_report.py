@@ -58,6 +58,26 @@ class ReconReportTests(unittest.TestCase):
                 11,
                 b"d",
             ),
+            struct.pack(
+                "<Iii6sbBc",
+                4000,
+                38856880,
+                -77225880,
+                bytes.fromhex("02BEAC000001"),
+                -71,
+                0,
+                b"i",
+            ),
+            struct.pack(
+                "<Iii6sbBc",
+                5000,
+                0,
+                0,
+                bytes.fromhex("02BEAC000001"),
+                -64,
+                0,
+                b"I",
+            ),
         ]
         (mission / "obs.rlog").write_bytes(b"RCN1" + b"".join(records))
         probe = struct.pack(
@@ -80,7 +100,7 @@ class ReconReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             mission = self.make_mission(Path(temporary))
             observations = read_observations(mission / "obs.rlog")
-            self.assertEqual(len(observations), 3)
+            self.assertEqual(len(observations), 5)
             self.assertEqual(observations[0].mac, "00:11:22:33:44:55")
             self.assertEqual(observations[0].latitude, 38.85685)
             self.assertEqual(observations[0].longitude, -77.22585)
@@ -91,6 +111,14 @@ class ReconReportTests(unittest.TestCase):
             self.assertEqual(observations[2].event, "deauth")
             self.assertEqual(observations[2].mac, "11:22:33:44:55:66")
             self.assertEqual(observations[2].channel, 11)
+            self.assertEqual(observations[3].type, "ibeacon")
+            self.assertEqual(observations[3].event, "new")
+            self.assertEqual(observations[3].mac, "02:BE:AC:00:00:01")
+            self.assertEqual(observations[3].rssi, -71)
+            self.assertEqual(observations[4].type, "ibeacon")
+            self.assertEqual(observations[4].event, "repeat")
+            self.assertEqual(observations[4].mac, "02:BE:AC:00:00:01")
+            self.assertIsNone(observations[4].latitude)
 
     def test_decodes_probe_names_and_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -129,6 +157,7 @@ class ReconReportTests(unittest.TestCase):
             self.assertIn("MISSION REPLAY", report)
             self.assertIn("OBSERVED RELATIONSHIPS", report)
             self.assertIn("Deauth frames", report)
+            self.assertIn("iBeacon devices", report)
             self.assertIn("m0042", report)
             self.assertIn("38.856850, -77.225850", report)
             payload = json.loads((output / "mission.json").read_text(encoding="utf-8"))
