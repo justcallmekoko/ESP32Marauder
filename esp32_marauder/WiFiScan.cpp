@@ -2803,6 +2803,11 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
            (scan_mode == REMOTE_ID_SCAN_TARGET)) {
     RunRemoteIdScan(scan_mode, color);
   }
+  #if defined(HAS_TOUCH) && defined(HAS_SCREEN)
+    else if (scan_mode == WIFI_ATTACK_RID_BROADCAST) {
+      RunRemoteIdBroadcast(scan_mode, color);
+    }
+  #endif
   else if (scan_mode == WIFI_SCAN_EVIL_PORTAL)
     RunEvilPortal(scan_mode, color);
   else if (scan_mode == WIFI_SCAN_EAPOL)
@@ -3249,6 +3254,7 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
   (currentScanMode == REMOTE_ID_SCAN_ALL) ||
   (currentScanMode == REMOTE_ID_SCAN_TARGET) ||
+  (currentScanMode == WIFI_ATTACK_RID_BROADCAST) ||
   (currentScanMode == LV_JOIN_WIFI) ||
   (this->wifi_initialized))
   {
@@ -13242,6 +13248,11 @@ void WiFiScan::main(uint32_t currentTime)
         renderRemoteIdGlobal();
     }
   }
+  #if defined(HAS_TOUCH) && defined(HAS_SCREEN)
+  else if (currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
+    RemoteIdBroadcastLoop(currentTime);
+  }
+  #endif
   else if ((currentScanMode == BT_SCAN_FLOCK) ||
           (currentScanMode == BT_SCAN_IBEACON) ||
           (currentScanMode == BT_SCAN_FLIPPER) ||

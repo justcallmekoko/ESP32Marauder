@@ -570,6 +570,19 @@ void MenuFunctions::main(uint32_t currentTime)
           return;
         }
       #endif
+      #if defined(HAS_TOUCH)
+        // Fake Remote ID broadcast owns its whole screen (map + buttons).
+        if (wifi_scan_obj.currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
+          if (wifi_scan_obj.handleRemoteIdBroadcastTouch(t_x, t_y)) {
+            wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+            display_obj.init();
+            changeMenu(current_menu, true);
+          }
+          x = -1;
+          y = -1;
+          return;
+        }
+      #endif
       // Stop the current scan
       if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_SAE_COMMIT) ||
           (wifi_scan_obj.currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
@@ -5383,6 +5396,13 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
         beginAttackPlan(text_table1[52], WIFI_ATTACK_RICK_ROLL, TFT_YELLOW,
                         AttackTargetKind::NONE);
       });
+      #if defined(HAS_TOUCH)
+        this->addNodes(menu, "RID Broadcast", TFTCYAN, SCANNERS, [this]() {
+          display_obj.clearScreen();
+          this->drawStatusBar();
+          wifi_scan_obj.StartScan(WIFI_ATTACK_RID_BROADCAST, TFT_CYAN);
+        });
+      #endif
       this->addNodes(menu, text_table1[53], TFTRED, PROBE_SNIFF, [this]() {
         beginAttackPlan(text_table1[53], WIFI_ATTACK_AUTH, TFT_RED,
                         AttackTargetKind::ACCESS_POINTS);

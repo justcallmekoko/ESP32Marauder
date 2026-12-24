@@ -101,6 +101,12 @@ struct RemoteIdGridPoint {
   bool offGrid = false;
 };
 
+struct RemoteIdLatLng {
+  int32_t latitudeE7 = 0;
+  int32_t longitudeE7 = 0;
+  bool valid = false;
+};
+
 enum class RemoteIdLayout : uint8_t {
   Compact,
   ListOnly,
@@ -161,6 +167,20 @@ RemoteIdGridPoint remoteIdProjectToGrid(int32_t pointLatE7, int32_t pointLonE7,
                                         int32_t originLatE7, int32_t originLonE7,
                                         int16_t width, int16_t height,
                                         float radiusM, int16_t padding = 6);
+
+// Inverse of remoteIdProjectToGrid: map a grid pixel back to a coordinate.
+RemoteIdLatLng remoteIdUnprojectGridToLatLon(int16_t x, int16_t y,
+                                             int32_t originLatE7,
+                                             int32_t originLonE7,
+                                             int16_t width, int16_t height,
+                                             float radiusM, int16_t padding = 6);
+
+// Apply a local east/north meter offset to a coordinate (small-area planar
+// approximation matching remoteIdProjectToGrid's forward model).
+RemoteIdLatLng remoteIdOffsetMetersToLatLon(int32_t originLatE7,
+                                            int32_t originLonE7,
+                                            double eastMeters,
+                                            double northMeters);
 RemoteIdGridPoint remoteIdProjectHistoryToGrid(
     const RemoteIdRecord& record, const RemoteIdHistoryPoint& historyPoint,
     int32_t originLatE7, int32_t originLonE7, int16_t width, int16_t height,

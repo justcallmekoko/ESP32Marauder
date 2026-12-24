@@ -8,6 +8,7 @@
 #include "GpsTrackerStats.h"
 #include "IBeacon.h"
 #include "RemoteIdDecoder.h"
+#include "RemoteIdTransmitter.h"
 #include "WigleFormat.h"
 #include "BeaconFrame.h"
 #include "BlerpVerdict.h"
@@ -187,6 +188,7 @@
 #define BT_ATTACK_BLERP_CHECK 90
 
 #define WIFI_ATTACK_FUNNY_BEACON 99 
+#define WIFI_ATTACK_RID_BROADCAST 103
 
 #define ATTACK_AP_SCOPE_NONE 0
 #define ATTACK_AP_SCOPE_BROADCAST 1
@@ -423,6 +425,21 @@ class WiFiScan
     uint32_t remote_id_last_render_ms = 0;
     uint8_t remote_id_schedule_step = 0;
     uint8_t remote_id_beacon_channel_index = 0;
+    // Fake Remote ID broadcast fleet (touch-only attack). Independent of the
+    // sniffer store so touch edits never race the RX callback.
+    ridtx::FakeDrone rid_tx_fleet[ridtx::kMaxDrones];
+    size_t rid_tx_count = 0;
+    float rid_tx_radius_m = 200.0f;
+    bool rid_tx_enabled = true;
+    uint32_t rid_tx_last_cycle_ms = 0;
+    uint32_t rid_tx_last_render_ms = 0;
+    uint32_t rid_tx_frames_total = 0;
+    uint32_t rid_tx_rate_window_start_ms = 0;
+    uint32_t rid_tx_frames_last_second = 0;
+    uint32_t rid_tx_last_place_ms = 0;
+    int16_t rid_tx_last_place_x = -1;
+    int16_t rid_tx_last_place_y = -1;
+    uint32_t rid_tx_last_button_ms = 0;
     #ifdef HAS_SD
       struct RemoteIdGpxTrack {
         char uasId[21] = {};
@@ -947,6 +964,15 @@ class WiFiScan
 
 
   public:
+    #if defined(HAS_TOUCH) && defined(HAS_SCREEN)
+      // Fake Remote ID broadcast (touch-only attack). Menu exit flow calls
+      // handleRemoteIdBroadcastTouch directly, so the block is public.
+      void RunRemoteIdBroadcast(uint8_t scan_mode, uint16_t color);
+      void RemoteIdBroadcastLoop(uint32_t currentTime);
+      void renderRemoteIdBroadcast();
+      bool handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y);
+      void drawRemoteIdBroadcastButtons();
+    #endif
     void recordWardriveDevice(const String& name, int16_t rssi, uint8_t kind);
     struct FoxHuntTarget {
       uint8_t mac[6] = {};
