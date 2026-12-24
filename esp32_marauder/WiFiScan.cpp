@@ -13227,10 +13227,6 @@ void WiFiScan::main(uint32_t currentTime)
   }
   else if ((currentScanMode == REMOTE_ID_SCAN_ALL) ||
            (currentScanMode == REMOTE_ID_SCAN_TARGET)) {
-    if (currentTime - initTime >= this->channel_hop_delay * HOP_DELAY) {
-      initTime = currentTime;
-      hopRemoteIdChannel();
-    }
     portENTER_CRITICAL(&remote_id_mux);
     remote_id_store.updateLifecycle(currentTime, REMOTE_ID_STALE_MS);
     remote_id_store.pruneStale(currentTime, REMOTE_ID_EXPIRE_MS,

@@ -218,6 +218,7 @@ void WiFiScan::remoteIdWifiCallback(void* buf, wifi_promiscuous_pkt_type_t type)
   if (type != WIFI_PKT_MGMT || buf == nullptr) return;
   extern WiFiScan wifi_scan_obj;
   wifi_promiscuous_pkt_t* packet = static_cast<wifi_promiscuous_pkt_t*>(buf);
+  if (packet->rx_ctrl.channel != 6) return;
   size_t length = packet->rx_ctrl.sig_len;
   if (length >= 4) length -= 4;
   if (length < 24 || (packet->payload[0] != 0x80 && packet->payload[0] != 0xD0)) return;
@@ -265,15 +266,13 @@ void WiFiScan::RunRemoteIdScan(uint8_t scan_mode, uint16_t color) {
   setWiFiMode(WIFI_MODE_NULL, remoteIdWifiCallback);
   changeChannel(6);
   wifi_initialized = true;
-  Serial.println("RID scheduler: NAN dwell CH6/CH149 when supported; beacon sweep constrained by configured radio plan");
+  Serial.println("Remote ID Wi-Fi sniffing on channel 6");
 
   setupRemoteIdBle();
 
   setLEDMode(MODE_SNIFF);
   initTime = millis();
   remote_id_last_render_ms = 0;
-  remote_id_schedule_step = 0;
-  remote_id_beacon_channel_index = 0;
 }
 
 String WiFiScan::remoteIdLabel(size_t index) const {
@@ -297,47 +296,6 @@ String WiFiScan::remoteIdLabel(size_t index) const {
     }
   #endif
   return label;
-}
-
-void WiFiScan::hopRemoteIdChannel() {
-  // Reserve three out of every four dwell periods for the ASTM preferred NAN
-  // channels. The remaining period advances through the legal board channel
-  // plan so Wi-Fi Beacon transmitters on other channels remain discoverable.
-  const uint8_t phase = remote_id_schedule_step++ & 0x03;
-  if (phase == 3 && currentScanMode == REMOTE_ID_SCAN_TARGET &&
-      remote_id_target_selected) {
-    portENTER_CRITICAL(&remote_id_mux);
-    const RemoteIdRecord* target = remote_id_target_has_uas
-        ? remote_id_store.findByUasId(remote_id_target_uas)
-        : remote_id_store.findByMac(remote_id_target_mac);
-    RemoteIdRecord snapshot;
-    if (target != nullptr) snapshot = *target;
-    portEXIT_CRITICAL(&remote_id_mux);
-    if (target != nullptr && snapshot.lastWifiChannel != 0 &&
-        !remoteIdIsStale(millis(), snapshot.lastSeenMs, REMOTE_ID_STALE_MS)) {
-      changeChannel(snapshot.lastWifiChannel);
-      return;
-    }
-  }
-  if (phase == 0 || phase == 2) {
-    changeChannel(6);
-    return;
-  }
-  #ifdef HAS_DUAL_BAND
-    if (phase == 1) {
-      changeChannel(149);
-      return;
-    }
-    remote_id_beacon_channel_index =
-        (remote_id_beacon_channel_index + 1) % DUAL_BAND_CHANNELS;
-    changeChannel(dual_band_channels[remote_id_beacon_channel_index]);
-  #else
-    ++remote_id_beacon_channel_index;
-    if (remote_id_beacon_channel_index == 0 ||
-        remote_id_beacon_channel_index > MAX_CHANNEL)
-      remote_id_beacon_channel_index = 1;
-    changeChannel(remote_id_beacon_channel_index);
-  #endif
 }
 
 bool WiFiScan::selectRemoteIdTarget(size_t index) {

@@ -423,8 +423,6 @@ class WiFiScan
     bool remote_id_target_has_uas = false;
     bool remote_id_target_selected = false;
     uint32_t remote_id_last_render_ms = 0;
-    uint8_t remote_id_schedule_step = 0;
-    uint8_t remote_id_beacon_channel_index = 0;
     // Fake Remote ID broadcast fleet (touch-only attack). Independent of the
     // sniffer store so touch edits never race the RX callback.
     ridtx::FakeDrone rid_tx_fleet[ridtx::kMaxDrones];
@@ -465,7 +463,6 @@ class WiFiScan
     void logRemoteIdRecord(const RemoteIdRecord& record);
     void mergeRemoteIdRecord(RemoteIdRecord& destination,
                              const RemoteIdRecord& source);
-    void hopRemoteIdChannel();
     size_t snapshotRemoteIds(RemoteIdRecord* records, size_t capacity) const;
     bool snapshotRemoteIdTarget(RemoteIdRecord& record) const;
     static void remoteIdWifiCallback(void* buf, wifi_promiscuous_pkt_type_t type);
