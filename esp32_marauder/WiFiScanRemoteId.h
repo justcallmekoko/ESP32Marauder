@@ -717,7 +717,7 @@ void WiFiScan::renderRemoteIdTarget() {
 }
 
 // ============================================================================
-// Fake Remote ID broadcast (touch-only attack, WIFI_ATTACK_RID_BROADCAST)
+// Fake Remote ID broadcast (screen-based feature, WIFI_ATTACK_RID_BROADCAST)
 //
 // Touch the map to drop fake drone orbit centers; Z-/Z+ change the map scale,
 // +1/+5 spawn random drones inside the current view, DEL removes the newest,
@@ -726,13 +726,19 @@ void WiFiScan::renderRemoteIdTarget() {
 // layout matches RemoteIdTransmitter.h and is verified round-trip against
 // RemoteIdDecoder by test/test_rid_transmitter.
 // ============================================================================
-#if defined(HAS_TOUCH) && defined(HAS_SCREEN)
+#if defined(HAS_SCREEN)
 namespace {
+#if defined(HAS_TOUCH) && !defined(HAS_FACES_KEYBOARD)
+constexpr bool kRidTxTouch = true;
+#else
+constexpr bool kRidTxTouch = false;
+#endif
 constexpr uint8_t kRidTxButtonCount = 7;
 constexpr int16_t kRidTxButtonTop = 36;
 constexpr int16_t kRidTxButtonHeight = 26;
-constexpr int16_t kRidTxInfoY = 94;
-constexpr int16_t kRidTxGridTop = 107;
+constexpr int16_t kRidTxInfoY = kRidTxTouch ? 94 : 38;
+constexpr int16_t kRidTxGridTop = kRidTxTouch ? 107 : 49;
+constexpr int16_t kRidTxFooter = kRidTxTouch ? 28 : 32;
 constexpr float kRidTxZoomLadder[6] = {50.0f, 100.0f, 200.0f, 400.0f,
                                        800.0f, 1600.0f};
 constexpr size_t kRidTxZoomSteps = sizeof(kRidTxZoomLadder) / sizeof(kRidTxZoomLadder[0]);
@@ -776,6 +782,7 @@ bool ridTxGpsOrigin(int32_t& lat_e7, int32_t& lon_e7) {
 }  // namespace
 
 void WiFiScan::drawRemoteIdBroadcastButtons() {
+  if (!kRidTxTouch) return;
   const int16_t button_width = SCREEN_WIDTH / 4;
   const char* labels[kRidTxButtonCount] = {"Exit", "Zoom -", "Zoom +", "Add 1",
                                           "Add 5", "Delete", rid_tx_enabled ? "TX ON" : "TX OFF"};
@@ -806,7 +813,7 @@ void WiFiScan::renderRemoteIdBroadcast() {
   frame.setTextFont(1);
   frame.setTextSize(1);
   frame.setTextWrap(false);
-  const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - 28;
+  const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
   frame.drawRect(0, kRidTxGridTop, SCREEN_WIDTH, grid_height, TFT_DARKGREY);
   frame.drawFastVLine(SCREEN_WIDTH / 2, kRidTxGridTop + 2,
                                 grid_height - 4, TFT_DARKGREY);
@@ -820,34 +827,61 @@ void WiFiScan::renderRemoteIdBroadcast() {
   int32_t origin_lon_e7 = 0;
   const bool have_fix = ridTxGpsOrigin(origin_lat_e7, origin_lon_e7);
 
+  if (!kRidTxTouch) {
+    const char* actions[] = {"Exit", "Zoom out", "Zoom in", "Add 1 dot", "Add 5 dots", "Delete last", rid_tx_enabled ? "Pause TX" : "Resume TX", "Place dot"};
+    frame.fillRect(0, 16, SCREEN_WIDTH, 19, TFT_DARKGREY);
+    frame.setTextColor(TFT_WHITE, TFT_DARKGREY);
+    frame.drawCentreString(rid_tx_controls.placing ? "MAP CURSOR" : actions[rid_tx_controls.action()], SCREEN_WIDTH / 2, 21, 1);
+    if (!rid_tx_controls.placing) {
+      frame.drawString("<", 3, 21, 1);
+      frame.drawString(">", SCREEN_WIDTH - 9, 21, 1);
+    }
+  }
+
   // Info line: fleet size, TX state, measured frame rate, channel.
   frame.setCursor(2, kRidTxInfoY);
   frame.setTextColor(TFT_CYAN, TFT_BLACK);
-  frame.print("DEV " + String((int)rid_tx_count) + "/" +
-                        String((int)ridtx::kMaxDrones) + "  " +
-                        (rid_tx_enabled ? "TX ON " : "TX OFF") + "  " +
-                        String((int)rid_tx_frames_last_second) + "Hz  CH" +
-                        String((int)ridtx::kRidChannel));
+  if (SCREEN_WIDTH < 200) {
+    frame.print(String((int)rid_tx_count) + "/8 " + (rid_tx_enabled ? "TX ON " : "TX OFF ") + (have_fix ? "GPS OK" : "NO GPS"));
+  } else {
+    frame.print("DEV " + String((int)rid_tx_count) + "/8  " +
+                (rid_tx_enabled ? "TX ON " : "TX OFF ") + "CH6");
+  }
 
   char span_label[16];
   char radius_label[16];
   remoteIdFormatGridRadius(rid_tx_radius_m * 2, span_label, sizeof(span_label));
   remoteIdFormatGridRadius(rid_tx_radius_m, radius_label, sizeof(radius_label));
   frame.setTextColor(TFT_WHITE, TFT_BLACK);
-  frame.setCursor(3, SCREEN_HEIGHT - 23);
-  frame.print("Map: " + String(span_label) + " x " + String(span_label));
-  frame.setCursor(3, SCREEN_HEIGHT - 12);
-  frame.print("Center to edge: " + String(radius_label));
+  if (kRidTxTouch) {
+    frame.setCursor(3, SCREEN_HEIGHT - 23);
+    frame.print("Map: " + String(span_label) + " x " + String(span_label));
+    frame.setCursor(3, SCREEN_HEIGHT - 12);
+    frame.print("Center to edge: " + String(radius_label));
+  } else {
+    frame.setCursor(2, SCREEN_HEIGHT - 30);
+    frame.print(String(span_label) + " x " + String(span_label));
+    frame.setCursor(2, SCREEN_HEIGHT - 20);
+    #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+      frame.print(rid_tx_controls.placing ? "WASD:move Enter:place" : "WASD:tools Enter:use");
+      frame.setCursor(2, SCREEN_HEIGHT - 10);
+      frame.print("Tab/Backspace:tools");
+    #else
+      frame.print(rid_tx_controls.placing ? "Stick:move Click:dot" : "Stick:tools Click:use");
+      frame.setCursor(2, SCREEN_HEIGHT - 10);
+      frame.print(rid_tx_controls.placing ? "Hold click:tools" : "Place dot opens map");
+    #endif
+  }
 
   if (!have_fix) {
     frame.setTextColor(TFT_RED, TFT_BLACK);
-    frame.drawCentreString("Waiting for GPS fix", SCREEN_WIDTH / 2,
+    frame.drawCentreString((SCREEN_WIDTH < 200 ? "Waiting for GPS" : "Waiting for GPS fix"), SCREEN_WIDTH / 2,
                            kRidTxGridTop + grid_height / 2 - 12, 1);
     frame.setTextColor(TFT_WHITE, TFT_BLACK);
-    frame.drawCentreString("Dot placement unavailable", SCREEN_WIDTH / 2,
+    frame.drawCentreString((SCREEN_WIDTH < 200 ? "Cannot place dots" : "Dot placement unavailable"), SCREEN_WIDTH / 2,
                            kRidTxGridTop + grid_height / 2 + 2, 1);
-    frame.pushSprite(0, kRidTxInfoY, 0, kRidTxInfoY,
-                     SCREEN_WIDTH, SCREEN_HEIGHT - kRidTxInfoY);
+    frame.pushSprite(0, kRidTxTouch ? kRidTxInfoY : 16, 0, kRidTxTouch ? kRidTxInfoY : 16,
+                     SCREEN_WIDTH, SCREEN_HEIGHT - (kRidTxTouch ? kRidTxInfoY : 16));
     return;
   }
 
@@ -882,12 +916,19 @@ void WiFiScan::renderRemoteIdBroadcast() {
     }
   }
 
-  frame.pushSprite(0, kRidTxInfoY, 0, kRidTxInfoY,
-                   SCREEN_WIDTH, SCREEN_HEIGHT - kRidTxInfoY);
+  if (!kRidTxTouch && rid_tx_controls.placing) {
+    const int16_t cx = 6 + rid_tx_controls.cursorX * (SCREEN_WIDTH - 12) / 1000;
+    const int16_t cy = kRidTxGridTop + 6 + rid_tx_controls.cursorY * (grid_height - 12) / 1000;
+    frame.drawFastHLine(cx - 4, cy, 9, TFT_YELLOW);
+    frame.drawFastVLine(cx, cy - 4, 9, TFT_YELLOW);
+  }
+  frame.pushSprite(0, kRidTxTouch ? kRidTxInfoY : 16, 0, kRidTxTouch ? kRidTxInfoY : 16,
+                   SCREEN_WIDTH, SCREEN_HEIGHT - (kRidTxTouch ? kRidTxInfoY : 16));
 }
 
 void WiFiScan::RunRemoteIdBroadcast(uint8_t scan_mode, uint16_t color) {
   ridtx::clear_fleet(rid_tx_fleet, &rid_tx_count, ridtx::kMaxDrones);
+  rid_tx_controls = RidBroadcastControls{};
   rid_tx_enabled = true;
   rid_tx_radius_m = 200.0f;
   rid_tx_frames_total = 0;
@@ -976,19 +1017,8 @@ void WiFiScan::RemoteIdBroadcastLoop(uint32_t currentTime) {
   #endif
 }
 
-bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
+bool WiFiScan::executeRemoteIdBroadcastAction(uint8_t index) {
   const uint32_t now = millis();
-  const int16_t button_width = SCREEN_WIDTH / 4;
-
-  // Button row.
-  if (y >= kRidTxButtonTop &&
-      y < kRidTxButtonTop + 56 && x < SCREEN_WIDTH) {
-    if (now - rid_tx_last_button_ms < kRidTxButtonDebounceMs) return false;
-    rid_tx_last_button_ms = now;
-    const int16_t index = (y - kRidTxButtonTop) / 28 * 4 + x / button_width;
-    if ((y - kRidTxButtonTop) % 28 >= kRidTxButtonHeight ||
-        x % button_width == 0 || x % button_width >= button_width - 1) return false;
-    if (index >= 0 && index < kRidTxButtonCount) {
       switch (index) {
         case 0:  // EXIT: caller runs the standard menu exit sequence.
           return true;
@@ -1004,7 +1034,7 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
           int32_t origin_lat_e7 = 0;
           int32_t origin_lon_e7 = 0;
           if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) break;
-          const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - 28;
+          const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
           for (int n = 0; n < count; ++n) {
             const int16_t px = static_cast<int16_t>(
                 random(8, SCREEN_WIDTH - 8));
@@ -1036,25 +1066,23 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
           drawRemoteIdBroadcastButtons();
           break;
       }
-      renderRemoteIdBroadcast();
-      return false;
-    }
-  }
+  renderRemoteIdBroadcast();
+  return false;
+}
 
-  // Map placement: tap = fake drone orbit center at that lat/lon.
-  if (y > kRidTxGridTop &&
-      y < SCREEN_HEIGHT - 28) {
-    if (now - rid_tx_last_place_ms < kRidTxPlaceDebounceMs) return false;
+void WiFiScan::placeRemoteIdBroadcastDot(uint16_t x, uint16_t y) {
+  const uint32_t now = millis();
+    if (now - rid_tx_last_place_ms < kRidTxPlaceDebounceMs) return;
     if (x == rid_tx_last_place_x && y == rid_tx_last_place_y &&
         now - rid_tx_last_place_ms < 1000)
-      return false;
+      return;
     rid_tx_last_place_ms = now;
     rid_tx_last_place_x = x;
     rid_tx_last_place_y = y;
     int32_t origin_lat_e7 = 0;
     int32_t origin_lon_e7 = 0;
-    if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) return false;
-    const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - 28;
+    if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) return;
+    const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
     const int16_t grid_y = static_cast<int16_t>(y) - kRidTxGridTop;
     const RemoteIdLatLng latlng = remoteIdUnprojectGridToLatLon(
         x, grid_y, origin_lat_e7, origin_lon_e7, SCREEN_WIDTH, grid_height,
@@ -1067,8 +1095,50 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
       // Immediate feedback marker at the touch point.
       display_obj.tft.drawCircle(x, y, 6, TFT_MAGENTA);
     }
+  renderRemoteIdBroadcast();
+}
+
+bool WiFiScan::handleRemoteIdBroadcastInput(bool up, bool down, bool left,
+    bool right, bool select, bool back, uint32_t now) {
+  const bool wasPlacing = rid_tx_controls.placing;
+  const uint8_t wasSelected = rid_tx_controls.selected;
+  const int16_t oldX = rid_tx_controls.cursorX, oldY = rid_tx_controls.cursorY;
+  const int action = rid_tx_controls.update(up, down, left, right, select, back, now);
+  if (action == 8) {
+    const int16_t height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
+    placeRemoteIdBroadcastDot(6 + rid_tx_controls.cursorX * (SCREEN_WIDTH - 12) / 1000,
+        kRidTxGridTop + 6 + rid_tx_controls.cursorY * (height - 12) / 1000);
+  } else if (action >= 0) {
+    return executeRemoteIdBroadcastAction(action);
+  }
+  if (wasPlacing != rid_tx_controls.placing || wasSelected != rid_tx_controls.selected ||
+      oldX != rid_tx_controls.cursorX || oldY != rid_tx_controls.cursorY) renderRemoteIdBroadcast();
+  return false;
+}
+
+bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
+  const uint32_t now = millis();
+  const int16_t button_width = SCREEN_WIDTH / 4;
+
+  // Button row.
+  if (y >= kRidTxButtonTop &&
+      y < kRidTxButtonTop + 56 && x < SCREEN_WIDTH) {
+    if (now - rid_tx_last_button_ms < kRidTxButtonDebounceMs) return false;
+    rid_tx_last_button_ms = now;
+    const int16_t index = (y - kRidTxButtonTop) / 28 * 4 + x / button_width;
+    if ((y - kRidTxButtonTop) % 28 >= kRidTxButtonHeight ||
+        x % button_width == 0 || x % button_width >= button_width - 1) return false;
+    if (index >= 0 && index < kRidTxButtonCount) {
+      return executeRemoteIdBroadcastAction(index);
+    }
+  }
+
+  // Map placement: tap = fake drone orbit center at that lat/lon.
+  if (y > kRidTxGridTop &&
+      y < SCREEN_HEIGHT - kRidTxFooter) {
+    placeRemoteIdBroadcastDot(x, y);
     return false;
   }
   return false;
 }
-#endif  // HAS_TOUCH && HAS_SCREEN
+#endif  // HAS_SCREEN

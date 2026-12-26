@@ -2803,7 +2803,7 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
            (scan_mode == REMOTE_ID_SCAN_TARGET)) {
     RunRemoteIdScan(scan_mode, color);
   }
-  #if defined(HAS_TOUCH) && defined(HAS_SCREEN)
+  #if defined(HAS_SCREEN)
     else if (scan_mode == WIFI_ATTACK_RID_BROADCAST) {
       RunRemoteIdBroadcast(scan_mode, color);
     }
@@ -13244,7 +13244,7 @@ void WiFiScan::main(uint32_t currentTime)
         renderRemoteIdGlobal();
     }
   }
-  #if defined(HAS_TOUCH) && defined(HAS_SCREEN)
+  #if defined(HAS_SCREEN)
   else if (currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
     RemoteIdBroadcastLoop(currentTime);
   }

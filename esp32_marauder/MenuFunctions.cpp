@@ -463,6 +463,7 @@ void MenuFunctions::main(uint32_t currentTime)
     // single Core2-wide stop action. This runs before feature-specific touch
     // handling so every non-blocking scan and recon view gets the same exit.
     if ((core2_center_pressed || core2_return_pressed) &&
+        wifi_scan_obj.currentScanMode != WIFI_ATTACK_RID_BROADCAST &&
         wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF &&
         wifi_scan_obj.currentScanMode != WIFI_CONNECTED &&
         wifi_scan_obj.currentScanMode != OTA_UPDATE &&
@@ -478,13 +479,45 @@ void MenuFunctions::main(uint32_t currentTime)
   #endif
 
 
-  #if defined(HAS_TOUCH) && defined(HAS_SCREEN) && defined(HAS_ILI9341)
-    // Own both press and release events so menu buttons cannot consume them.
+  #ifdef HAS_SCREEN
     static bool rid_broadcast_touch_down = false;
     if (wifi_scan_obj.currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
-      const bool tapped = pressed && !rid_broadcast_touch_down;
-      rid_broadcast_touch_down = pressed;
-      if (tapped && wifi_scan_obj.handleRemoteIdBroadcastTouch(t_x, t_y)) {
+      bool exit_requested = false;
+      #if defined(HAS_TOUCH) && defined(HAS_ILI9341) && !defined(HAS_FACES_KEYBOARD)
+        const bool tapped = pressed && !rid_broadcast_touch_down;
+        rid_broadcast_touch_down = pressed;
+        if (tapped) exit_requested = wifi_scan_obj.handleRemoteIdBroadcastTouch(t_x, t_y);
+      #else
+        bool up = false, down = false, left = false, right = false;
+        bool select = false, back = false;
+        #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+          up = marauder_keyboard.isKeyPressed('w') || marauder_keyboard.isKeyPressed('W') || marauder_keyboard.isKeyPressed(';');
+          down = marauder_keyboard.isKeyPressed('s') || marauder_keyboard.isKeyPressed('S') || marauder_keyboard.isKeyPressed('.');
+          left = marauder_keyboard.isKeyPressed('a') || marauder_keyboard.isKeyPressed('A') || marauder_keyboard.isKeyPressed(',');
+          right = marauder_keyboard.isKeyPressed('d') || marauder_keyboard.isKeyPressed('D') || marauder_keyboard.isKeyPressed('/');
+          select = marauder_keyboard.isKeyPressed(KEY_ENTER);
+          back = marauder_keyboard.isKeyPressed(KEY_BACKSPACE) || marauder_keyboard.isKeyPressed('\t') || marauder_keyboard.isKeyPressed('`');
+        #elif defined(HAS_BUTTONS)
+          #if U_BTN >= 0
+            up = u_btn.isPressedNow();
+          #endif
+          #if D_BTN >= 0
+            down = d_btn.isPressedNow();
+          #endif
+          #if L_BTN >= 0
+            left = l_btn.isPressedNow();
+          #endif
+          #if R_BTN >= 0
+            right = r_btn.isPressedNow();
+          #endif
+          #if C_BTN >= 0
+            select = c_btn.isPressedNow();
+          #endif
+        #endif
+        exit_requested = wifi_scan_obj.handleRemoteIdBroadcastInput(
+            up, down, left, right, select, back, currentTime);
+      #endif
+      if (exit_requested) {
         wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
         display_obj.init();
         changeMenu(current_menu, true);
@@ -5402,7 +5435,7 @@ void MenuFunctions::buildLazyMenu(Menu* menu)
         beginAttackPlan(text_table1[52], WIFI_ATTACK_RICK_ROLL, TFT_YELLOW,
                         AttackTargetKind::NONE);
       });
-      #if defined(HAS_TOUCH)
+      #ifdef HAS_RID_BROADCAST_CONTROLS
         this->addNodes(menu, "RID Broadcast", TFTCYAN, SCANNERS, [this]() {
           display_obj.clearScreen();
           this->drawStatusBar();
