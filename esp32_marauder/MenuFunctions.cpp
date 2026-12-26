@@ -432,6 +432,7 @@ void MenuFunctions::main(uint32_t currentTime)
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_SLEEP_TARGETED) &&
       (wifi_scan_obj.currentScanMode != BT_ATTACK_BLERP_CHECK) &&
+      (wifi_scan_obj.currentScanMode != WIFI_ATTACK_RID_BROADCAST) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_MIMIC) &&
 	  (wifi_scan_obj.currentScanMode != WIFI_ATTACK_FUNNY_BEACON) &&
       (wifi_scan_obj.currentScanMode != WIFI_ATTACK_RICK_ROLL))
@@ -476,6 +477,24 @@ void MenuFunctions::main(uint32_t currentTime)
     }
   #endif
 
+
+  #if defined(HAS_TOUCH) && defined(HAS_SCREEN) && defined(HAS_ILI9341)
+    // Own both press and release events so menu buttons cannot consume them.
+    static bool rid_broadcast_touch_down = false;
+    if (wifi_scan_obj.currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
+      const bool tapped = pressed && !rid_broadcast_touch_down;
+      rid_broadcast_touch_down = pressed;
+      if (tapped && wifi_scan_obj.handleRemoteIdBroadcastTouch(t_x, t_y)) {
+        wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+        display_obj.init();
+        changeMenu(current_menu, true);
+      }
+      x = -1;
+      y = -1;
+      return;
+    }
+    rid_broadcast_touch_down = false;
+  #endif
 
   // Brightness gesture: hold top or bottom zone 1.5s to enter brightness mode
   #ifdef HAS_ILI9341
@@ -561,19 +580,6 @@ void MenuFunctions::main(uint32_t currentTime)
           if (t_y < SCREEN_HEIGHT / 2) {
             csi_motion_obj.recalibrate();
           } else {
-            wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
-            display_obj.init();
-            changeMenu(current_menu, true);
-          }
-          x = -1;
-          y = -1;
-          return;
-        }
-      #endif
-      #if defined(HAS_TOUCH)
-        // Fake Remote ID broadcast owns its whole screen (map + buttons).
-        if (wifi_scan_obj.currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
-          if (wifi_scan_obj.handleRemoteIdBroadcastTouch(t_x, t_y)) {
             wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
             display_obj.init();
             changeMenu(current_menu, true);

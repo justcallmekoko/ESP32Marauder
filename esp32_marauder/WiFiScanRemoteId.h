@@ -731,8 +731,8 @@ namespace {
 constexpr uint8_t kRidTxButtonCount = 7;
 constexpr int16_t kRidTxButtonTop = 36;
 constexpr int16_t kRidTxButtonHeight = 26;
-constexpr int16_t kRidTxInfoY = 64;
-constexpr int16_t kRidTxGridTop = 77;
+constexpr int16_t kRidTxInfoY = 94;
+constexpr int16_t kRidTxGridTop = 107;
 constexpr float kRidTxZoomLadder[6] = {50.0f, 100.0f, 200.0f, 400.0f,
                                        800.0f, 1600.0f};
 constexpr size_t kRidTxZoomSteps = sizeof(kRidTxZoomLadder) / sizeof(kRidTxZoomLadder[0]);
@@ -754,12 +754,12 @@ uint32_t ridtxDeviceRng(void) {
 float ridTxZoomNeighbors(float radius, int direction) {
   // direction > 0 zooms in (smaller radius), < 0 zooms out.
   if (direction > 0) {
-    for (size_t i = 0; i < kRidTxZoomSteps; ++i)
-      if (kRidTxZoomLadder[i] < radius - 1.0f) return kRidTxZoomLadder[i];
+    for (size_t i = kRidTxZoomSteps; i > 0; --i)
+      if (kRidTxZoomLadder[i - 1] < radius - 1.0f) return kRidTxZoomLadder[i - 1];
     return kRidTxZoomLadder[0];
   }
-  for (size_t i = kRidTxZoomSteps; i > 0; --i)
-    if (kRidTxZoomLadder[i - 1] > radius + 1.0f) return kRidTxZoomLadder[i - 1];
+  for (size_t i = 0; i < kRidTxZoomSteps; ++i)
+    if (kRidTxZoomLadder[i] > radius + 1.0f) return kRidTxZoomLadder[i];
   return kRidTxZoomLadder[kRidTxZoomSteps - 1];
 }
 
@@ -776,20 +776,25 @@ bool ridTxGpsOrigin(int32_t& lat_e7, int32_t& lon_e7) {
 }  // namespace
 
 void WiFiScan::drawRemoteIdBroadcastButtons() {
-  const int16_t button_width = SCREEN_WIDTH / kRidTxButtonCount;
-  static char labels[kRidTxButtonCount][6] = {"EXIT", "Z-", "Z+", "+1",
-                                              "+5", "DEL", "TX"};
+  const int16_t button_width = SCREEN_WIDTH / 4;
+  const char* labels[kRidTxButtonCount] = {"Exit", "Zoom -", "Zoom +", "Add 1",
+                                          "Add 5", "Delete", rid_tx_enabled ? "TX ON" : "TX OFF"};
+  display_obj.tft.setFreeFont(NULL);
+  display_obj.tft.setTextFont(1);
+  display_obj.tft.setTextSize(1);
+  const uint8_t datum = display_obj.tft.getTextDatum();
+  display_obj.tft.setTextDatum(MC_DATUM);
+  display_obj.tft.setTextPadding(0);
   for (uint8_t i = 0; i < kRidTxButtonCount; ++i) {
-    const int16_t cx = button_width / 2 + i * button_width;
-    const uint16_t text_color = (i == 6)
-        ? (rid_tx_enabled ? TFT_GREEN : TFT_RED)
-        : TFT_WHITE;
-    display_obj.key[i].initButton(&display_obj.tft, cx,
-        kRidTxButtonTop + kRidTxButtonHeight / 2, button_width - 2,
-        kRidTxButtonHeight - 2, (i == 6) ? text_color : TFT_DARKGREY, TFT_BLACK,
-        text_color, labels[i], 1);
-    display_obj.key[i].drawButton(false);
+    const int16_t left = (i % 4) * button_width + 1;
+    const int16_t top = kRidTxButtonTop + (i / 4) * 28;
+    const uint16_t color = i == 6 ? (rid_tx_enabled ? TFT_GREEN : TFT_RED) : TFT_WHITE;
+    display_obj.tft.fillRect(left, top, button_width - 2, kRidTxButtonHeight, TFT_DARKGREY);
+    display_obj.tft.setTextColor(color, TFT_DARKGREY);
+    display_obj.tft.drawString(labels[i], left + (button_width - 2) / 2,
+                              top + kRidTxButtonHeight / 2, 1);
   }
+  display_obj.tft.setTextDatum(datum);
 }
 
 void WiFiScan::renderRemoteIdBroadcast() {
@@ -960,14 +965,16 @@ void WiFiScan::RemoteIdBroadcastLoop(uint32_t currentTime) {
 
 bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
   const uint32_t now = millis();
-  const int16_t button_width = SCREEN_WIDTH / kRidTxButtonCount;
+  const int16_t button_width = SCREEN_WIDTH / 4;
 
   // Button row.
-  if (y >= kRidTxButtonTop - 3 &&
-      y <= kRidTxButtonTop + kRidTxButtonHeight + 3) {
+  if (y >= kRidTxButtonTop &&
+      y < kRidTxButtonTop + 56 && x < SCREEN_WIDTH) {
     if (now - rid_tx_last_button_ms < kRidTxButtonDebounceMs) return false;
     rid_tx_last_button_ms = now;
-    const int16_t index = x / button_width;
+    const int16_t index = (y - kRidTxButtonTop) / 28 * 4 + x / button_width;
+    if ((y - kRidTxButtonTop) % 28 >= kRidTxButtonHeight ||
+        x % button_width == 0 || x % button_width >= button_width - 1) return false;
     if (index >= 0 && index < kRidTxButtonCount) {
       switch (index) {
         case 0:  // EXIT: caller runs the standard menu exit sequence.
@@ -1021,7 +1028,7 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
   }
 
   // Map placement: tap = fake drone orbit center at that lat/lon.
-  if (y > kRidTxButtonTop + kRidTxButtonHeight + 3 &&
+  if (y > kRidTxGridTop &&
       y < SCREEN_HEIGHT - 2) {
     if (now - rid_tx_last_place_ms < kRidTxPlaceDebounceMs) return false;
     if (x == rid_tx_last_place_x && y == rid_tx_last_place_y &&
