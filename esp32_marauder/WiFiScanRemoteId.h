@@ -841,8 +841,11 @@ void WiFiScan::renderRemoteIdBroadcast() {
 
   if (!have_fix) {
     frame.setTextColor(TFT_RED, TFT_BLACK);
-    frame.drawCentreString("NO GPS FIX", SCREEN_WIDTH / 2,
-                                     kRidTxGridTop + grid_height / 2 - 4, 1);
+    frame.drawCentreString("Waiting for GPS fix", SCREEN_WIDTH / 2,
+                           kRidTxGridTop + grid_height / 2 - 12, 1);
+    frame.setTextColor(TFT_WHITE, TFT_BLACK);
+    frame.drawCentreString("Dot placement unavailable", SCREEN_WIDTH / 2,
+                           kRidTxGridTop + grid_height / 2 + 2, 1);
     frame.pushSprite(0, kRidTxInfoY, 0, kRidTxInfoY,
                      SCREEN_WIDTH, SCREEN_HEIGHT - kRidTxInfoY);
     return;
