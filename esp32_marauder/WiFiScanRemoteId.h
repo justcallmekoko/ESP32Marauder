@@ -798,46 +798,58 @@ void WiFiScan::drawRemoteIdBroadcastButtons() {
 }
 
 void WiFiScan::renderRemoteIdBroadcast() {
-  display_obj.tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH,
-                           SCREEN_HEIGHT - STATUS_BAR_WIDTH, TFT_BLACK);
-  display_obj.tft.setTextWrap(false);
-  display_obj.tft.setTextSize(1);
-  display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  display_obj.tft.drawCentreString("RID Broadcast", SCREEN_WIDTH / 2, 16, 2);
-  drawRemoteIdBroadcastButtons();
-
-  const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop;
-  display_obj.tft.drawRect(0, kRidTxGridTop, SCREEN_WIDTH, grid_height, TFT_DARKGREY);
-  display_obj.tft.drawFastVLine(SCREEN_WIDTH / 2, kRidTxGridTop + 2,
+  // Compose the changing area off-screen. Never clear the visible controls.
+  TFT_eSprite frame(&display_obj.tft);
+  frame.setColorDepth(8);
+  if (frame.createSprite(SCREEN_WIDTH, SCREEN_HEIGHT) == nullptr) return;
+  frame.fillSprite(TFT_BLACK);
+  frame.setTextFont(1);
+  frame.setTextSize(1);
+  frame.setTextWrap(false);
+  const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - 28;
+  frame.drawRect(0, kRidTxGridTop, SCREEN_WIDTH, grid_height, TFT_DARKGREY);
+  frame.drawFastVLine(SCREEN_WIDTH / 2, kRidTxGridTop + 2,
                                 grid_height - 4, TFT_DARKGREY);
-  display_obj.tft.drawFastHLine(2, kRidTxGridTop + grid_height / 2,
+  frame.drawFastHLine(2, kRidTxGridTop + grid_height / 2,
                                 SCREEN_WIDTH - 4, TFT_DARKGREY);
-  display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  display_obj.tft.setCursor(SCREEN_WIDTH / 2 - 3, kRidTxGridTop + 2);
-  display_obj.tft.print("N");
+  frame.setTextColor(TFT_WHITE, TFT_BLACK);
+  frame.setCursor(SCREEN_WIDTH / 2 - 3, kRidTxGridTop + 2);
+  frame.print("N");
 
   int32_t origin_lat_e7 = 0;
   int32_t origin_lon_e7 = 0;
   const bool have_fix = ridTxGpsOrigin(origin_lat_e7, origin_lon_e7);
 
   // Info line: fleet size, TX state, measured frame rate, channel.
-  display_obj.tft.setCursor(2, kRidTxInfoY);
-  display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-  display_obj.tft.print("DEV " + String((int)rid_tx_count) + "/" +
+  frame.setCursor(2, kRidTxInfoY);
+  frame.setTextColor(TFT_CYAN, TFT_BLACK);
+  frame.print("DEV " + String((int)rid_tx_count) + "/" +
                         String((int)ridtx::kMaxDrones) + "  " +
                         (rid_tx_enabled ? "TX ON " : "TX OFF") + "  " +
                         String((int)rid_tx_frames_last_second) + "Hz  CH" +
                         String((int)ridtx::kRidChannel));
 
+  char span_label[16];
+  char radius_label[16];
+  remoteIdFormatGridRadius(rid_tx_radius_m * 2, span_label, sizeof(span_label));
+  remoteIdFormatGridRadius(rid_tx_radius_m, radius_label, sizeof(radius_label));
+  frame.setTextColor(TFT_WHITE, TFT_BLACK);
+  frame.setCursor(3, SCREEN_HEIGHT - 23);
+  frame.print("Map: " + String(span_label) + " x " + String(span_label));
+  frame.setCursor(3, SCREEN_HEIGHT - 12);
+  frame.print("Center to edge: " + String(radius_label));
+
   if (!have_fix) {
-    display_obj.tft.setTextColor(TFT_RED, TFT_BLACK);
-    display_obj.tft.drawCentreString("NO GPS FIX", SCREEN_WIDTH / 2,
+    frame.setTextColor(TFT_RED, TFT_BLACK);
+    frame.drawCentreString("NO GPS FIX", SCREEN_WIDTH / 2,
                                      kRidTxGridTop + grid_height / 2 - 4, 1);
+    frame.pushSprite(0, kRidTxInfoY, 0, kRidTxInfoY,
+                     SCREEN_WIDTH, SCREEN_HEIGHT - kRidTxInfoY);
     return;
   }
 
   // Marauder/origin dot (same green center as the sniffer grid).
-  display_obj.tft.fillCircle(SCREEN_WIDTH / 2,
+  frame.fillCircle(SCREEN_WIDTH / 2,
                              kRidTxGridTop + grid_height / 2, 3, TFT_GREEN);
 
   for (size_t i = 0; i < ridtx::kMaxDrones; ++i) {
@@ -849,7 +861,7 @@ void WiFiScan::renderRemoteIdBroadcast() {
         origin_lat_e7, origin_lon_e7, SCREEN_WIDTH, grid_height,
         rid_tx_radius_m, 6);
     if (center.visible)
-      display_obj.tft.fillCircle(center.x, kRidTxGridTop + center.y, 2,
+      frame.fillCircle(center.x, kRidTxGridTop + center.y, 2,
                                  TFT_MAGENTA);
     // Current simulated aircraft position (cyan, like the sniffer).
     const ridtx::Telemetry telemetry =
@@ -858,20 +870,17 @@ void WiFiScan::renderRemoteIdBroadcast() {
         telemetry.latitude_e7, telemetry.longitude_e7, origin_lat_e7,
         origin_lon_e7, SCREEN_WIDTH, grid_height, rid_tx_radius_m, 6);
     if (point.visible) {
-      display_obj.tft.fillCircle(point.x, kRidTxGridTop + point.y, 3, TFT_CYAN);
-      display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
-      display_obj.tft.setCursor(point.x + 5, kRidTxGridTop + point.y - 4);
-      display_obj.tft.print(String(rid_tx_fleet[i].uas_id + 3));
+      frame.fillCircle(point.x, kRidTxGridTop + point.y, 3, TFT_CYAN);
+      frame.setTextColor(TFT_CYAN, TFT_BLACK);
+      frame.setCursor(point.x + 5, kRidTxGridTop + point.y - 4);
+      frame.print(String(rid_tx_fleet[i].uas_id + 3));
     } else {
-      display_obj.tft.drawCircle(point.x, kRidTxGridTop + point.y, 4, TFT_CYAN);
+      frame.drawCircle(point.x, kRidTxGridTop + point.y, 4, TFT_CYAN);
     }
   }
 
-  char radius_label[16];
-  remoteIdFormatGridRadius(rid_tx_radius_m, radius_label, sizeof(radius_label));
-  display_obj.tft.setCursor(3, SCREEN_HEIGHT - 10);
-  display_obj.tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  display_obj.tft.print("R " + String(radius_label) + "  TAP=PLACE");
+  frame.pushSprite(0, kRidTxInfoY, 0, kRidTxInfoY,
+                   SCREEN_WIDTH, SCREEN_HEIGHT - kRidTxInfoY);
 }
 
 void WiFiScan::RunRemoteIdBroadcast(uint8_t scan_mode, uint16_t color) {
@@ -916,6 +925,7 @@ void WiFiScan::RunRemoteIdBroadcast(uint8_t scan_mode, uint16_t color) {
   this->setLEDMode(MODE_ATTACK);
   initTime = millis();
   #ifdef HAS_SCREEN
+    drawRemoteIdBroadcastButtons();
     renderRemoteIdBroadcast();
   #endif
 }
@@ -991,7 +1001,7 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
           int32_t origin_lat_e7 = 0;
           int32_t origin_lon_e7 = 0;
           if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) break;
-          const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop;
+          const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - 28;
           for (int n = 0; n < count; ++n) {
             const int16_t px = static_cast<int16_t>(
                 random(8, SCREEN_WIDTH - 8));
@@ -1020,6 +1030,7 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
         }
         case 6:  // TX toggle
           rid_tx_enabled = !rid_tx_enabled;
+          drawRemoteIdBroadcastButtons();
           break;
       }
       renderRemoteIdBroadcast();
@@ -1029,7 +1040,7 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
 
   // Map placement: tap = fake drone orbit center at that lat/lon.
   if (y > kRidTxGridTop &&
-      y < SCREEN_HEIGHT - 2) {
+      y < SCREEN_HEIGHT - 28) {
     if (now - rid_tx_last_place_ms < kRidTxPlaceDebounceMs) return false;
     if (x == rid_tx_last_place_x && y == rid_tx_last_place_y &&
         now - rid_tx_last_place_ms < 1000)
@@ -1040,7 +1051,7 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
     int32_t origin_lat_e7 = 0;
     int32_t origin_lon_e7 = 0;
     if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) return false;
-    const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop;
+    const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - 28;
     const int16_t grid_y = static_cast<int16_t>(y) - kRidTxGridTop;
     const RemoteIdLatLng latlng = remoteIdUnprojectGridToLatLon(
         x, grid_y, origin_lat_e7, origin_lon_e7, SCREEN_WIDTH, grid_height,
