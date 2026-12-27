@@ -1,4 +1,5 @@
 #include "GpsInterface.h"
+#include "SystemClock.h"
 
 #ifdef HAS_GPS
 
@@ -613,6 +614,13 @@ void GpsInterface::setGPSInfo() {
   this->num_sats = nmea.getNumSatellites();
 
   this->datetime = this->dt_string_from_gps();
+
+  // Keep the system clock on GPS time, so SD files get real timestamps.
+  if (this->good_fix &&
+      marauder::clock::syncFromUtc(nmea.getYear(), nmea.getMonth(), nmea.getDay(),
+                                   nmea.getHour(), nmea.getMinute(), nmea.getSecond())) {
+    Serial.println("System clock set from GPS: " + this->datetime + " UTC");
+  }
 
   this->lat_int = nmea.getLatitude();
   this->lon_int = nmea.getLongitude();

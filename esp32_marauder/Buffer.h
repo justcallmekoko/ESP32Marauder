@@ -20,7 +20,9 @@ class Buffer {
   public:
     Buffer();
     void pcapOpen(const char* file_name, fs::FS* fs, bool serial);
-    void logOpen(const char* file_name, fs::FS* fs, bool serial);
+    // dated=false keeps the plain name_0 form, for list files that are
+    // deleted and rewritten under a fixed name (APs, SSIDs, Airtags).
+    void logOpen(const char* file_name, fs::FS* fs, bool serial, bool dated = true);
     void gpxOpen(const char* file_name, fs::FS* fs, bool serial);
     void append(wifi_promiscuous_pkt_t *packet, int len);
     void append(String log);
@@ -30,9 +32,9 @@ class Buffer {
     bool hasStorageError() const { return storageError; }
     void setDirectory(const char* path);
   private:
-    void createFile(const char* name, bool is_pcap, bool is_gpx = false);
+    void createFile(const char* name, bool is_pcap, bool is_gpx = false, bool dated = true);
     void open(bool is_pcap);
-    void openFile(const char* file_name, fs::FS* fs, bool serial, bool is_pcap, bool is_gpx = false);
+    void openFile(const char* file_name, fs::FS* fs, bool serial, bool is_pcap, bool is_gpx = false, bool dated = true);
     void add(const uint8_t* buf, uint32_t len, bool is_pcap);
     void write(int32_t n);
     void write(uint32_t n);

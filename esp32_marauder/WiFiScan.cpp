@@ -15,6 +15,7 @@
 #include "UploadStreamBuffer.h"
 #include "CensorText.h"
 #include "lang_var.h"
+#include "SystemClock.h"
 #ifdef HAS_DIRECT_UPLOAD
 #include "WardrivePlatformStats.h"
 #endif
@@ -3815,14 +3816,15 @@ void WiFiScan::startPcap(const char* file_name) {
   );
 }
 
-void WiFiScan::startLog(const char* file_name) {
+void WiFiScan::startLog(const char* file_name, bool dated) {
   buffer_obj.logOpen(
     file_name,
     #if defined(HAS_SD)
       sd_obj.supported ? &SD :
     #endif
     NULL,
-    save_serial // Set with commandline options
+    save_serial, // Set with commandline options
+    dated
   );
 }
 
@@ -4109,7 +4111,7 @@ void WiFiScan::RunSaveATList(bool save_as) {
     if (save_as) {
       sd_obj.removeFile(F("/Airtags_0.log"));
 
-      this->startLog("Airtags");
+      this->startLog("Airtags", false);
 
       DynamicJsonDocument jsonDocument(2048);
 
@@ -4253,7 +4255,7 @@ void WiFiScan::RunSaveAPList(bool save_as) {
     if (save_as) {
       sd_obj.removeFile(F("/APs_0.log"));
 
-      this->startLog("APs");
+      this->startLog("APs", false);
 
       DynamicJsonDocument jsonDocument(2048);
 
@@ -4346,7 +4348,7 @@ void WiFiScan::RunSaveSSIDList(bool save_as) {
     if (save_as) {
       sd_obj.removeFile(F("/SSIDs_0.log"));
 
-      this->startLog("SSIDs");
+      this->startLog("SSIDs", false);
 
       for (int i = 0; i < ssids->size(); i++) {
         String targ_essid = ssids->get(i).essid;
@@ -6325,6 +6327,16 @@ void WiFiScan::executeWarDrive() {
         delay(10);
         return;
       }
+
+      // First fix of this wardrive: forget what was heard without one, so
+      // those networks are logged with a position next time they are seen.
+      if (!this->wardrive_had_fix && gps_obj.getFixStatus()) {
+        this->wardrive_had_fix = true;
+        for (int i = 0; i < mac_history_len; ++i)
+          memset(mac_history[i].bytes, 0, sizeof(mac_history[i].bytes));
+        this->mac_history_cursor = 0;
+      }
+
       bool do_save;
       String display_string;
 
@@ -6674,10 +6686,19 @@ void WiFiScan::drawWardriveSdBadge() {
 
 void WiFiScan::openPoiFile() {
   #if defined(HAS_GPS) && defined(HAS_SD)
-    int fileIndex = 0;
-    while (SD.exists("/wardrive_poi_" + String(fileIndex) + ".gpx"))
-      fileIndex++;
-    poiFileName = "/wardrive_poi_" + String(fileIndex) + ".gpx";
+    char stamp[20];
+    if (marauder::clock::fileStamp(stamp, sizeof(stamp))) {
+      const String base = "/wardrive_poi_" + String(stamp);
+      poiFileName = base + ".gpx";
+      for (int i = 1; SD.exists(poiFileName); i++)
+        poiFileName = base + "_" + String(i) + ".gpx";
+    }
+    else {
+      int fileIndex = 0;
+      while (SD.exists("/wardrive_poi_" + String(fileIndex) + ".gpx"))
+        fileIndex++;
+      poiFileName = "/wardrive_poi_" + String(fileIndex) + ".gpx";
+    }
     poiFile = SD.open(poiFileName, FILE_WRITE);
     if (poiFile) {
       poiFile.print("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"ESP32Marauder\">\n");
@@ -7064,6 +7085,7 @@ void WiFiScan::RunBeaconScan(uint8_t scan_mode, uint16_t color) {
         memset(this->wardrive_weight_counts, 0, sizeof(this->wardrive_weight_counts));
         this->wardrive_cycles = 0;
         this->wardrive_calibration = true;
+        this->wardrive_had_fix = false;
         this->wardrive_channel_index = 0;
         this->wardrive_wifi_24 = this->wardrive_wifi_5 = 0;
         for (uint8_t i = 0; i < 5; ++i) this->wardrive_recent[i].rssi = -127;
