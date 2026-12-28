@@ -1473,6 +1473,11 @@ void CommandLine::runCommand(String input) {
         else if (attack_type == ATTACK_TYPE_FUNNY) {
           this->startScanFromCLI(WIFI_ATTACK_FUNNY_BEACON, TFT_CYAN, "Funny SSID Beacon spam");
         }
+        #ifdef HAS_RID_BROADCAST_CONTROLS
+        else if (attack_type == ATTACK_TYPE_RIDB) {
+          this->startScanFromCLI(WIFI_ATTACK_RID_BROADCAST, TFT_CYAN, "Remote ID broadcast");
+        }
+        #endif
         else if (attack_type == ATTACK_TYPE_SAE) {
           this->startScanFromCLI(WIFI_ATTACK_SAE_COMMIT, TFT_CYAN, "SAE Commit spam");
         }

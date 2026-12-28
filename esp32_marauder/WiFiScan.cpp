@@ -2803,6 +2803,11 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
            (scan_mode == REMOTE_ID_SCAN_TARGET)) {
     RunRemoteIdScan(scan_mode, color);
   }
+  #if defined(HAS_SCREEN)
+    else if (scan_mode == WIFI_ATTACK_RID_BROADCAST) {
+      RunRemoteIdBroadcast(scan_mode, color);
+    }
+  #endif
   else if (scan_mode == WIFI_SCAN_EVIL_PORTAL)
     RunEvilPortal(scan_mode, color);
   else if (scan_mode == WIFI_SCAN_EAPOL)
@@ -3249,6 +3254,7 @@ void WiFiScan::StopScan(uint8_t scan_mode) {
   (currentScanMode == WIFI_SCAN_DETECT_FOLLOW) ||
   (currentScanMode == REMOTE_ID_SCAN_ALL) ||
   (currentScanMode == REMOTE_ID_SCAN_TARGET) ||
+  (currentScanMode == WIFI_ATTACK_RID_BROADCAST) ||
   (currentScanMode == LV_JOIN_WIFI) ||
   (this->wifi_initialized))
   {
@@ -13221,10 +13227,6 @@ void WiFiScan::main(uint32_t currentTime)
   }
   else if ((currentScanMode == REMOTE_ID_SCAN_ALL) ||
            (currentScanMode == REMOTE_ID_SCAN_TARGET)) {
-    if (currentTime - initTime >= this->channel_hop_delay * HOP_DELAY) {
-      initTime = currentTime;
-      hopRemoteIdChannel();
-    }
     portENTER_CRITICAL(&remote_id_mux);
     remote_id_store.updateLifecycle(currentTime, REMOTE_ID_STALE_MS);
     remote_id_store.pruneStale(currentTime, REMOTE_ID_EXPIRE_MS,
@@ -13242,6 +13244,11 @@ void WiFiScan::main(uint32_t currentTime)
         renderRemoteIdGlobal();
     }
   }
+  #if defined(HAS_SCREEN)
+  else if (currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
+    RemoteIdBroadcastLoop(currentTime);
+  }
+  #endif
   else if ((currentScanMode == BT_SCAN_FLOCK) ||
           (currentScanMode == BT_SCAN_IBEACON) ||
           (currentScanMode == BT_SCAN_FLIPPER) ||
