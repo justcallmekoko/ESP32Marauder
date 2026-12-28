@@ -218,6 +218,7 @@ void WiFiScan::remoteIdWifiCallback(void* buf, wifi_promiscuous_pkt_type_t type)
   if (type != WIFI_PKT_MGMT || buf == nullptr) return;
   extern WiFiScan wifi_scan_obj;
   wifi_promiscuous_pkt_t* packet = static_cast<wifi_promiscuous_pkt_t*>(buf);
+  if (packet->rx_ctrl.channel != 6) return;
   size_t length = packet->rx_ctrl.sig_len;
   if (length >= 4) length -= 4;
   if (length < 24 || (packet->payload[0] != 0x80 && packet->payload[0] != 0xD0)) return;
@@ -265,15 +266,13 @@ void WiFiScan::RunRemoteIdScan(uint8_t scan_mode, uint16_t color) {
   setWiFiMode(WIFI_MODE_NULL, remoteIdWifiCallback);
   changeChannel(6);
   wifi_initialized = true;
-  Serial.println("RID scheduler: NAN dwell CH6/CH149 when supported; beacon sweep constrained by configured radio plan");
+  Serial.println("Remote ID Wi-Fi sniffing on channel 6");
 
   setupRemoteIdBle();
 
   setLEDMode(MODE_SNIFF);
   initTime = millis();
   remote_id_last_render_ms = 0;
-  remote_id_schedule_step = 0;
-  remote_id_beacon_channel_index = 0;
 }
 
 String WiFiScan::remoteIdLabel(size_t index) const {
@@ -297,47 +296,6 @@ String WiFiScan::remoteIdLabel(size_t index) const {
     }
   #endif
   return label;
-}
-
-void WiFiScan::hopRemoteIdChannel() {
-  // Reserve three out of every four dwell periods for the ASTM preferred NAN
-  // channels. The remaining period advances through the legal board channel
-  // plan so Wi-Fi Beacon transmitters on other channels remain discoverable.
-  const uint8_t phase = remote_id_schedule_step++ & 0x03;
-  if (phase == 3 && currentScanMode == REMOTE_ID_SCAN_TARGET &&
-      remote_id_target_selected) {
-    portENTER_CRITICAL(&remote_id_mux);
-    const RemoteIdRecord* target = remote_id_target_has_uas
-        ? remote_id_store.findByUasId(remote_id_target_uas)
-        : remote_id_store.findByMac(remote_id_target_mac);
-    RemoteIdRecord snapshot;
-    if (target != nullptr) snapshot = *target;
-    portEXIT_CRITICAL(&remote_id_mux);
-    if (target != nullptr && snapshot.lastWifiChannel != 0 &&
-        !remoteIdIsStale(millis(), snapshot.lastSeenMs, REMOTE_ID_STALE_MS)) {
-      changeChannel(snapshot.lastWifiChannel);
-      return;
-    }
-  }
-  if (phase == 0 || phase == 2) {
-    changeChannel(6);
-    return;
-  }
-  #ifdef HAS_DUAL_BAND
-    if (phase == 1) {
-      changeChannel(149);
-      return;
-    }
-    remote_id_beacon_channel_index =
-        (remote_id_beacon_channel_index + 1) % DUAL_BAND_CHANNELS;
-    changeChannel(dual_band_channels[remote_id_beacon_channel_index]);
-  #else
-    ++remote_id_beacon_channel_index;
-    if (remote_id_beacon_channel_index == 0 ||
-        remote_id_beacon_channel_index > MAX_CHANNEL)
-      remote_id_beacon_channel_index = 1;
-    changeChannel(remote_id_beacon_channel_index);
-  #endif
 }
 
 bool WiFiScan::selectRemoteIdTarget(size_t index) {
@@ -757,3 +715,430 @@ void WiFiScan::renderRemoteIdTarget() {
     #endif
   #endif
 }
+
+// ============================================================================
+// Fake Remote ID broadcast (screen-based feature, WIFI_ATTACK_RID_BROADCAST)
+//
+// Touch the map to drop fake drone orbit centers; Z-/Z+ change the map scale,
+// +1/+5 spawn random drones inside the current view, DEL removes the newest,
+// TX toggles transmitting. Everything except the placed lat/lon (identity,
+// MAC, altitude, orbit radius/period, telemetry) is randomized. Beacon
+// layout matches RemoteIdTransmitter.h and is verified round-trip against
+// RemoteIdDecoder by test/test_rid_transmitter.
+// ============================================================================
+#if defined(HAS_SCREEN)
+namespace {
+#if defined(HAS_TOUCH) && !defined(HAS_FACES_KEYBOARD)
+constexpr bool kRidTxTouch = true;
+#else
+constexpr bool kRidTxTouch = false;
+#endif
+constexpr uint8_t kRidTxButtonCount = 7;
+constexpr int16_t kRidTxButtonTop = 36;
+constexpr int16_t kRidTxButtonHeight = 26;
+constexpr int16_t kRidTxInfoY = kRidTxTouch ? 94 : 38;
+constexpr int16_t kRidTxGridTop = kRidTxTouch ? 107 : 49;
+constexpr int16_t kRidTxFooter = kRidTxTouch ? 28 : 32;
+constexpr float kRidTxZoomLadder[6] = {50.0f, 100.0f, 200.0f, 400.0f,
+                                       800.0f, 1600.0f};
+constexpr size_t kRidTxZoomSteps = sizeof(kRidTxZoomLadder) / sizeof(kRidTxZoomLadder[0]);
+constexpr uint32_t kRidTxCycleMs = 1000;
+constexpr uint32_t kRidTxRenderMs = 500;
+constexpr uint32_t kRidTxButtonDebounceMs = 250;
+constexpr uint32_t kRidTxPlaceDebounceMs = 200;
+
+uint32_t ridtxDeviceRng(void) {
+  static uint32_t state = static_cast<uint32_t>(micros()) ^
+                          static_cast<uint32_t>(random(0, INT32_MAX)) ^
+                          0x9E3779B9u;
+  state ^= state << 13;
+  state ^= state >> 17;
+  state ^= state << 5;
+  return state;
+}
+
+float ridTxZoomNeighbors(float radius, int direction) {
+  // direction > 0 zooms in (smaller radius), < 0 zooms out.
+  if (direction > 0) {
+    for (size_t i = kRidTxZoomSteps; i > 0; --i)
+      if (kRidTxZoomLadder[i - 1] < radius - 1.0f) return kRidTxZoomLadder[i - 1];
+    return kRidTxZoomLadder[0];
+  }
+  for (size_t i = 0; i < kRidTxZoomSteps; ++i)
+    if (kRidTxZoomLadder[i] > radius + 1.0f) return kRidTxZoomLadder[i];
+  return kRidTxZoomLadder[kRidTxZoomSteps - 1];
+}
+
+bool ridTxGpsOrigin(int32_t& lat_e7, int32_t& lon_e7) {
+  #ifdef HAS_GPS
+    if (!gps_obj.getFixStatus()) return false;
+    lat_e7 = gps_obj.getLatInt() * 10;
+    lon_e7 = gps_obj.getLonInt() * 10;
+    return true;
+  #else
+    return false;
+  #endif
+}
+}  // namespace
+
+void WiFiScan::drawRemoteIdBroadcastButtons() {
+  if (!kRidTxTouch) return;
+  const int16_t button_width = SCREEN_WIDTH / 4;
+  const char* labels[kRidTxButtonCount] = {"Exit", "Zoom -", "Zoom +", "Add 1",
+                                          "Add 5", "Delete", rid_tx_enabled ? "TX ON" : "TX OFF"};
+  display_obj.tft.setFreeFont(NULL);
+  display_obj.tft.setTextFont(1);
+  display_obj.tft.setTextSize(1);
+  const uint8_t datum = display_obj.tft.getTextDatum();
+  display_obj.tft.setTextDatum(MC_DATUM);
+  display_obj.tft.setTextPadding(0);
+  for (uint8_t i = 0; i < kRidTxButtonCount; ++i) {
+    const int16_t left = (i % 4) * button_width + 1;
+    const int16_t top = kRidTxButtonTop + (i / 4) * 28;
+    const uint16_t color = i == 6 ? (rid_tx_enabled ? TFT_GREEN : TFT_RED) : TFT_WHITE;
+    display_obj.tft.fillRect(left, top, button_width - 2, kRidTxButtonHeight, TFT_DARKGREY);
+    display_obj.tft.setTextColor(color, TFT_DARKGREY);
+    display_obj.tft.drawString(labels[i], left + (button_width - 2) / 2,
+                              top + kRidTxButtonHeight / 2, 1);
+  }
+  display_obj.tft.setTextDatum(datum);
+}
+
+void WiFiScan::renderRemoteIdBroadcast() {
+  // Compose the changing area off-screen. Never clear the visible controls.
+  TFT_eSprite frame(&display_obj.tft);
+  frame.setColorDepth(8);
+  if (frame.createSprite(SCREEN_WIDTH, SCREEN_HEIGHT) == nullptr) return;
+  frame.fillSprite(TFT_BLACK);
+  frame.setTextFont(1);
+  frame.setTextSize(1);
+  frame.setTextWrap(false);
+  const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
+  frame.drawRect(0, kRidTxGridTop, SCREEN_WIDTH, grid_height, TFT_DARKGREY);
+  frame.drawFastVLine(SCREEN_WIDTH / 2, kRidTxGridTop + 2,
+                                grid_height - 4, TFT_DARKGREY);
+  frame.drawFastHLine(2, kRidTxGridTop + grid_height / 2,
+                                SCREEN_WIDTH - 4, TFT_DARKGREY);
+  frame.setTextColor(TFT_WHITE, TFT_BLACK);
+  frame.setCursor(SCREEN_WIDTH / 2 - 3, kRidTxGridTop + 2);
+  frame.print("N");
+
+  int32_t origin_lat_e7 = 0;
+  int32_t origin_lon_e7 = 0;
+  const bool have_fix = ridTxGpsOrigin(origin_lat_e7, origin_lon_e7);
+
+  if (!kRidTxTouch) {
+    const char* actions[] = {"Exit", "Zoom out", "Zoom in", "Add 1 dot", "Add 5 dots", "Delete last", rid_tx_enabled ? "Pause TX" : "Resume TX", "Place dot"};
+    frame.fillRect(0, 16, SCREEN_WIDTH, 19, TFT_DARKGREY);
+    frame.setTextColor(TFT_WHITE, TFT_DARKGREY);
+    frame.drawCentreString(rid_tx_controls.placing ? "MAP CURSOR" : actions[rid_tx_controls.action()], SCREEN_WIDTH / 2, 21, 1);
+    if (!rid_tx_controls.placing) {
+      frame.drawString("<", 3, 21, 1);
+      frame.drawString(">", SCREEN_WIDTH - 9, 21, 1);
+    }
+  }
+
+  // Info line: fleet size, TX state, measured frame rate, channel.
+  frame.setCursor(2, kRidTxInfoY);
+  frame.setTextColor(TFT_CYAN, TFT_BLACK);
+  if (SCREEN_WIDTH < 200) {
+    frame.print(String((int)rid_tx_count) + "/8 " + (rid_tx_enabled ? "TX ON " : "TX OFF ") + (have_fix ? "GPS OK" : "NO GPS"));
+  } else {
+    frame.print("DEV " + String((int)rid_tx_count) + "/8  " +
+                (rid_tx_enabled ? "TX ON " : "TX OFF ") + "CH6");
+  }
+
+  char span_label[16];
+  char radius_label[16];
+  remoteIdFormatGridRadius(rid_tx_radius_m * 2, span_label, sizeof(span_label));
+  remoteIdFormatGridRadius(rid_tx_radius_m, radius_label, sizeof(radius_label));
+  frame.setTextColor(TFT_WHITE, TFT_BLACK);
+  if (kRidTxTouch) {
+    frame.setCursor(3, SCREEN_HEIGHT - 23);
+    frame.print("Map: " + String(span_label) + " x " + String(span_label));
+    frame.setCursor(3, SCREEN_HEIGHT - 12);
+    frame.print("Center to edge: " + String(radius_label));
+  } else {
+    frame.setCursor(2, SCREEN_HEIGHT - 30);
+    frame.print(String(span_label) + " x " + String(span_label));
+    frame.setCursor(2, SCREEN_HEIGHT - 20);
+    #if defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || defined(HAS_FACES_KEYBOARD)
+      frame.print(rid_tx_controls.placing ? "WASD:move Enter:place" : "WASD:tools Enter:use");
+      frame.setCursor(2, SCREEN_HEIGHT - 10);
+      frame.print("Tab/Backspace:tools");
+    #else
+      frame.print(rid_tx_controls.placing ? "Stick:move Click:dot" : "Stick:tools Click:use");
+      frame.setCursor(2, SCREEN_HEIGHT - 10);
+      frame.print(rid_tx_controls.placing ? "Hold click:tools" : "Place dot opens map");
+    #endif
+  }
+
+  if (!have_fix) {
+    frame.setTextColor(TFT_RED, TFT_BLACK);
+    frame.drawCentreString((SCREEN_WIDTH < 200 ? "Waiting for GPS" : "Waiting for GPS fix"), SCREEN_WIDTH / 2,
+                           kRidTxGridTop + grid_height / 2 - 12, 1);
+    frame.setTextColor(TFT_WHITE, TFT_BLACK);
+    frame.drawCentreString((SCREEN_WIDTH < 200 ? "Cannot place dots" : "Dot placement unavailable"), SCREEN_WIDTH / 2,
+                           kRidTxGridTop + grid_height / 2 + 2, 1);
+    frame.pushSprite(0, kRidTxTouch ? kRidTxInfoY : 16, 0, kRidTxTouch ? kRidTxInfoY : 16,
+                     SCREEN_WIDTH, SCREEN_HEIGHT - (kRidTxTouch ? kRidTxInfoY : 16));
+    return;
+  }
+
+  // Marauder/origin dot (same green center as the sniffer grid).
+  frame.fillCircle(SCREEN_WIDTH / 2,
+                             kRidTxGridTop + grid_height / 2, 3, TFT_GREEN);
+
+  for (size_t i = 0; i < ridtx::kMaxDrones; ++i) {
+    if (!rid_tx_fleet[i].in_use) continue;
+    // Orbit center = the user-placed operator point (magenta, like the
+    // sniffer's operator markers).
+    const RemoteIdGridPoint center = remoteIdProjectToGrid(
+        rid_tx_fleet[i].center_lat_e7, rid_tx_fleet[i].center_lon_e7,
+        origin_lat_e7, origin_lon_e7, SCREEN_WIDTH, grid_height,
+        rid_tx_radius_m, 6);
+    if (center.visible)
+      frame.fillCircle(center.x, kRidTxGridTop + center.y, 2,
+                                 TFT_MAGENTA);
+    // Current simulated aircraft position (cyan, like the sniffer).
+    const ridtx::Telemetry telemetry =
+        ridtx::compute_telemetry(rid_tx_fleet[i], millis());
+    const RemoteIdGridPoint point = remoteIdProjectToGrid(
+        telemetry.latitude_e7, telemetry.longitude_e7, origin_lat_e7,
+        origin_lon_e7, SCREEN_WIDTH, grid_height, rid_tx_radius_m, 6);
+    if (point.visible) {
+      frame.fillCircle(point.x, kRidTxGridTop + point.y, 3, TFT_CYAN);
+      frame.setTextColor(TFT_CYAN, TFT_BLACK);
+      frame.setCursor(point.x + 5, kRidTxGridTop + point.y - 4);
+      frame.print(String(rid_tx_fleet[i].uas_id + 3));
+    } else {
+      frame.drawCircle(point.x, kRidTxGridTop + point.y, 4, TFT_CYAN);
+    }
+  }
+
+  if (!kRidTxTouch && rid_tx_controls.placing) {
+    const int16_t cx = 6 + rid_tx_controls.cursorX * (SCREEN_WIDTH - 12) / 1000;
+    const int16_t cy = kRidTxGridTop + 6 + rid_tx_controls.cursorY * (grid_height - 12) / 1000;
+    frame.drawFastHLine(cx - 4, cy, 9, TFT_YELLOW);
+    frame.drawFastVLine(cx, cy - 4, 9, TFT_YELLOW);
+  }
+  frame.pushSprite(0, kRidTxTouch ? kRidTxInfoY : 16, 0, kRidTxTouch ? kRidTxInfoY : 16,
+                   SCREEN_WIDTH, SCREEN_HEIGHT - (kRidTxTouch ? kRidTxInfoY : 16));
+}
+
+void WiFiScan::RunRemoteIdBroadcast(uint8_t scan_mode, uint16_t color) {
+  ridtx::clear_fleet(rid_tx_fleet, &rid_tx_count, ridtx::kMaxDrones);
+  rid_tx_controls = RidBroadcastControls{};
+  rid_tx_enabled = true;
+  rid_tx_radius_m = 200.0f;
+  rid_tx_frames_total = 0;
+  rid_tx_frames_last_second = 0;
+  rid_tx_rate_window_start_ms = millis();
+  rid_tx_last_cycle_ms = 0;
+  rid_tx_last_button_ms = 0;
+  rid_tx_last_place_ms = 0;
+
+  #ifdef HAS_SCREEN
+    setupScanDisplayArea(TFT_BLACK, color);
+    display_obj.tft.fillRect(0, STATUS_BAR_WIDTH, SCREEN_WIDTH,
+                             SCREEN_HEIGHT - STATUS_BAR_WIDTH, TFT_BLACK);
+    display_obj.tft.setTextWrap(false);
+    display_obj.tft.setTextSize(1);
+    display_obj.tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    display_obj.tft.drawCentreString("RID Broadcast", TFT_WIDTH / 2, 16, 2);
+  #endif
+
+  wifi_config_t tx_ap_config;
+  memset(&tx_ap_config, 0, sizeof(tx_ap_config));
+  tx_ap_config.ap.ssid_hidden = 1;
+  tx_ap_config.ap.beacon_interval = 10000;
+  tx_ap_config.ap.ssid_len = 0;
+  esp_wifi_init(&cfg);
+  #ifdef HAS_IDF_3
+    esp_wifi_set_country(&country);
+  #endif
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  esp_wifi_set_mode(WIFI_MODE_AP);
+  esp_wifi_set_config(WIFI_IF_AP, &tx_ap_config);
+  esp_wifi_start();
+  this->setMac();
+  this->changeChannel(ridtx::kRidChannel);
+  esp_wifi_set_promiscuous(false);
+  esp_wifi_set_max_tx_power(78);
+  this->wifi_initialized = true;
+  this->setLEDMode(MODE_ATTACK);
+  initTime = millis();
+  #ifdef HAS_SCREEN
+    drawRemoteIdBroadcastButtons();
+    renderRemoteIdBroadcast();
+  #endif
+}
+
+void WiFiScan::RemoteIdBroadcastLoop(uint32_t currentTime) {
+  #ifdef HAS_SCREEN
+    int32_t origin_lat_e7 = 0;
+    int32_t origin_lon_e7 = 0;
+    const bool have_fix = ridTxGpsOrigin(origin_lat_e7, origin_lon_e7);
+
+    if (have_fix && rid_tx_enabled && rid_tx_count > 0) {
+      if (rid_tx_last_cycle_ms == 0) rid_tx_last_cycle_ms = currentTime;
+      if (currentTime - rid_tx_last_cycle_ms >= kRidTxCycleMs) {
+        rid_tx_last_cycle_ms += kRidTxCycleMs;
+        if (currentTime - rid_tx_last_cycle_ms > 5 * kRidTxCycleMs)
+          rid_tx_last_cycle_ms = currentTime;
+        uint8_t frame[ridtx::kMaxFrameLength];
+        for (size_t i = 0; i < ridtx::kMaxDrones; ++i) {
+          if (!rid_tx_fleet[i].in_use) continue;
+          const ridtx::Telemetry telemetry =
+              ridtx::compute_telemetry(rid_tx_fleet[i], currentTime);
+          const size_t length = ridtx::build_beacon(
+              rid_tx_fleet[i], telemetry, ridtx::kRidChannel,
+              static_cast<uint64_t>(currentTime) * 1000ULL, frame,
+              sizeof(frame));
+          if (length > 0 &&
+              esp_wifi_80211_tx(WIFI_IF_AP, frame, length, false) == ESP_OK) {
+            rid_tx_frames_total++;
+            rid_tx_frames_last_second++;
+          }
+          delay(2);
+        }
+      }
+    }
+
+    if (currentTime - rid_tx_rate_window_start_ms >= 1000) {
+      rid_tx_rate_window_start_ms = currentTime;
+      rid_tx_frames_last_second = 0;
+    }
+
+    if (currentTime - rid_tx_last_render_ms >= kRidTxRenderMs) {
+      rid_tx_last_render_ms = currentTime;
+      renderRemoteIdBroadcast();
+    }
+  #endif
+}
+
+bool WiFiScan::executeRemoteIdBroadcastAction(uint8_t index) {
+  const uint32_t now = millis();
+      switch (index) {
+        case 0:  // EXIT: caller runs the standard menu exit sequence.
+          return true;
+        case 1:  // Zoom out
+          rid_tx_radius_m = ridTxZoomNeighbors(rid_tx_radius_m, -1);
+          break;
+        case 2:  // Zoom in
+          rid_tx_radius_m = ridTxZoomNeighbors(rid_tx_radius_m, 1);
+          break;
+        case 3:   // +1 random drone inside the current view
+        case 4: { // +5 random drones
+          const int count = index == 3 ? 1 : 5;
+          int32_t origin_lat_e7 = 0;
+          int32_t origin_lon_e7 = 0;
+          if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) break;
+          const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
+          for (int n = 0; n < count; ++n) {
+            const int16_t px = static_cast<int16_t>(
+                random(8, SCREEN_WIDTH - 8));
+            const int16_t py = static_cast<int16_t>(
+                random(8, grid_height - 8));
+            const RemoteIdLatLng latlng = remoteIdUnprojectGridToLatLon(
+                px, py, origin_lat_e7, origin_lon_e7, SCREEN_WIDTH,
+                grid_height, rid_tx_radius_m);
+            if (latlng.valid)
+              ridtx::add_drone(rid_tx_fleet, &rid_tx_count, ridtx::kMaxDrones,
+                               latlng.latitudeE7, latlng.longitudeE7, now,
+                               ridtxDeviceRng, nullptr);
+          }
+          break;
+        }
+        case 5: {  // DEL newest
+          for (int16_t i = static_cast<int16_t>(ridtx::kMaxDrones) - 1;
+               i >= 0; --i) {
+            if (rid_tx_fleet[i].in_use) {
+              ridtx::remove_drone_at(rid_tx_fleet, &rid_tx_count,
+                                     ridtx::kMaxDrones, i);
+              break;
+            }
+          }
+          break;
+        }
+        case 6:  // TX toggle
+          rid_tx_enabled = !rid_tx_enabled;
+          drawRemoteIdBroadcastButtons();
+          break;
+      }
+  renderRemoteIdBroadcast();
+  return false;
+}
+
+void WiFiScan::placeRemoteIdBroadcastDot(uint16_t x, uint16_t y) {
+  const uint32_t now = millis();
+    if (now - rid_tx_last_place_ms < kRidTxPlaceDebounceMs) return;
+    if (x == rid_tx_last_place_x && y == rid_tx_last_place_y &&
+        now - rid_tx_last_place_ms < 1000)
+      return;
+    rid_tx_last_place_ms = now;
+    rid_tx_last_place_x = x;
+    rid_tx_last_place_y = y;
+    int32_t origin_lat_e7 = 0;
+    int32_t origin_lon_e7 = 0;
+    if (!ridTxGpsOrigin(origin_lat_e7, origin_lon_e7)) return;
+    const int16_t grid_height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
+    const int16_t grid_y = static_cast<int16_t>(y) - kRidTxGridTop;
+    const RemoteIdLatLng latlng = remoteIdUnprojectGridToLatLon(
+        x, grid_y, origin_lat_e7, origin_lon_e7, SCREEN_WIDTH, grid_height,
+        rid_tx_radius_m);
+    size_t placed_index = 0;
+    if (latlng.valid &&
+        ridtx::add_drone(rid_tx_fleet, &rid_tx_count, ridtx::kMaxDrones,
+                         latlng.latitudeE7, latlng.longitudeE7, now,
+                         ridtxDeviceRng, &placed_index)) {
+      // Immediate feedback marker at the touch point.
+      display_obj.tft.drawCircle(x, y, 6, TFT_MAGENTA);
+    }
+  renderRemoteIdBroadcast();
+}
+
+bool WiFiScan::handleRemoteIdBroadcastInput(bool up, bool down, bool left,
+    bool right, bool select, bool back, uint32_t now) {
+  const bool wasPlacing = rid_tx_controls.placing;
+  const uint8_t wasSelected = rid_tx_controls.selected;
+  const int16_t oldX = rid_tx_controls.cursorX, oldY = rid_tx_controls.cursorY;
+  const int action = rid_tx_controls.update(up, down, left, right, select, back, now);
+  if (action == 8) {
+    const int16_t height = SCREEN_HEIGHT - kRidTxGridTop - kRidTxFooter;
+    placeRemoteIdBroadcastDot(6 + rid_tx_controls.cursorX * (SCREEN_WIDTH - 12) / 1000,
+        kRidTxGridTop + 6 + rid_tx_controls.cursorY * (height - 12) / 1000);
+  } else if (action >= 0) {
+    return executeRemoteIdBroadcastAction(action);
+  }
+  if (wasPlacing != rid_tx_controls.placing || wasSelected != rid_tx_controls.selected ||
+      oldX != rid_tx_controls.cursorX || oldY != rid_tx_controls.cursorY) renderRemoteIdBroadcast();
+  return false;
+}
+
+bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
+  const uint32_t now = millis();
+  const int16_t button_width = SCREEN_WIDTH / 4;
+
+  // Button row.
+  if (y >= kRidTxButtonTop &&
+      y < kRidTxButtonTop + 56 && x < SCREEN_WIDTH) {
+    if (now - rid_tx_last_button_ms < kRidTxButtonDebounceMs) return false;
+    rid_tx_last_button_ms = now;
+    const int16_t index = (y - kRidTxButtonTop) / 28 * 4 + x / button_width;
+    if ((y - kRidTxButtonTop) % 28 >= kRidTxButtonHeight ||
+        x % button_width == 0 || x % button_width >= button_width - 1) return false;
+    if (index >= 0 && index < kRidTxButtonCount) {
+      return executeRemoteIdBroadcastAction(index);
+    }
+  }
+
+  // Map placement: tap = fake drone orbit center at that lat/lon.
+  if (y > kRidTxGridTop &&
+      y < SCREEN_HEIGHT - kRidTxFooter) {
+    placeRemoteIdBroadcastDot(x, y);
+    return false;
+  }
+  return false;
+}
+#endif  // HAS_SCREEN

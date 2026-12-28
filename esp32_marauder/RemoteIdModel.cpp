@@ -397,6 +397,58 @@ RemoteIdGridPoint remoteIdProjectToGrid(int32_t pointLatE7, int32_t pointLonE7,
   return projectMetersToGrid(eastM, northM, width, height, radiusM, padding);
 }
 
+RemoteIdLatLng remoteIdUnprojectGridToLatLon(int16_t x, int16_t y,
+                                             int32_t originLatE7,
+                                             int32_t originLonE7,
+                                             int16_t width, int16_t height,
+                                             float radiusM, int16_t padding) {
+  RemoteIdLatLng result;
+  if (width <= padding * 2 || height <= padding * 2 || radiusM <= 0.0f)
+    return result;
+  const double halfW = (width - padding * 2) * 0.5;
+  const double halfH = (height - padding * 2) * 0.5;
+  const double eastM = (static_cast<double>(x) - width * 0.5) / halfW * radiusM;
+  const double northM = (height * 0.5 - static_cast<double>(y)) / halfH * radiusM;
+  const double originLatRad =
+      static_cast<double>(originLatE7) * 1e-7 * kDegToRad;
+  const double latDeg = northM / (kDegToRad * kEarthRadiusM);
+  const double lonScale = kDegToRad * kEarthRadiusM * std::cos(originLatRad);
+  if (lonScale <= 0.0) return result;
+  const double lonDeg = eastM / lonScale;
+  result.latitudeE7 =
+      originLatE7 + static_cast<int32_t>(std::lround(latDeg * 1e7));
+  result.longitudeE7 =
+      originLonE7 + static_cast<int32_t>(std::lround(lonDeg * 1e7));
+  result.valid = std::abs(result.latitudeE7) <= 900000000;
+  if (!result.valid) {
+    result.latitudeE7 = 0;
+    result.longitudeE7 = 0;
+  }
+  return result;
+}
+
+RemoteIdLatLng remoteIdOffsetMetersToLatLon(int32_t originLatE7,
+                                            int32_t originLonE7,
+                                            double eastMeters,
+                                            double northMeters) {
+  RemoteIdLatLng result;
+  const double originLatRad =
+      static_cast<double>(originLatE7) * 1e-7 * kDegToRad;
+  const double lonScale = kDegToRad * kEarthRadiusM * std::cos(originLatRad);
+  if (lonScale <= 0.0) return result;
+  result.latitudeE7 =
+      originLatE7 +
+      static_cast<int32_t>(std::lround(northMeters / (kDegToRad * kEarthRadiusM) * 1e7));
+  result.longitudeE7 =
+      originLonE7 + static_cast<int32_t>(std::lround(eastMeters / lonScale * 1e7));
+  result.valid = std::abs(result.latitudeE7) <= 900000000;
+  if (!result.valid) {
+    result.latitudeE7 = 0;
+    result.longitudeE7 = 0;
+  }
+  return result;
+}
+
 RemoteIdGridPoint remoteIdProjectHistoryToGrid(
     const RemoteIdRecord& record, const RemoteIdHistoryPoint& historyPoint,
     int32_t originLatE7, int32_t originLonE7, int16_t width, int16_t height,
