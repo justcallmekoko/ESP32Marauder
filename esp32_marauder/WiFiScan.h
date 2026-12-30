@@ -6,7 +6,8 @@
 #include "configs.h"
 #include "RidBroadcastControls.h"
 
-#if defined(HAS_SCREEN) && ((defined(HAS_TOUCH) && defined(HAS_ILI9341)) || \
+// The map requires TFT sprite rendering; POOM's 128x64 OLED is not supported.
+#if defined(HAS_SCREEN) && !defined(MARAUDER_POOM) && ((defined(HAS_TOUCH) && defined(HAS_ILI9341)) || \
     defined(HAS_FACES_KEYBOARD) || defined(MARAUDER_CARDPUTER) || \
     defined(MARAUDER_CARDPUTER_ADV) || \
     (defined(HAS_U) && defined(HAS_D) && defined(HAS_L) && defined(HAS_R) && defined(HAS_C)))
@@ -970,7 +971,7 @@ class WiFiScan
 
 
   public:
-    #if defined(HAS_SCREEN)
+    #if defined(HAS_RID_BROADCAST_CONTROLS)
       // Fake Remote ID broadcast (screen-based feature). Menu exit flow calls
       // handleRemoteIdBroadcastTouch directly, so the block is public.
       void RunRemoteIdBroadcast(uint8_t scan_mode, uint16_t color);

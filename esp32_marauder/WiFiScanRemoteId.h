@@ -726,7 +726,7 @@ void WiFiScan::renderRemoteIdTarget() {
 // layout matches RemoteIdTransmitter.h and is verified round-trip against
 // RemoteIdDecoder by test/test_rid_transmitter.
 // ============================================================================
-#if defined(HAS_SCREEN)
+#if defined(HAS_RID_BROADCAST_CONTROLS)
 namespace {
 #if defined(HAS_TOUCH) && !defined(HAS_FACES_KEYBOARD)
 constexpr bool kRidTxTouch = true;
@@ -1141,4 +1141,4 @@ bool WiFiScan::handleRemoteIdBroadcastTouch(uint16_t x, uint16_t y) {
   }
   return false;
 }
-#endif  // HAS_SCREEN
+#endif  // HAS_RID_BROADCAST_CONTROLS
