@@ -479,7 +479,7 @@ void MenuFunctions::main(uint32_t currentTime)
   #endif
 
 
-  #ifdef HAS_SCREEN
+  #ifdef HAS_RID_BROADCAST_CONTROLS
     static bool rid_broadcast_touch_down = false;
     if (wifi_scan_obj.currentScanMode == WIFI_ATTACK_RID_BROADCAST) {
       bool exit_requested = false;
