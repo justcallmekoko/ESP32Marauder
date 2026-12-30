@@ -34,6 +34,10 @@ void BatteryInterface::RunSetup() {
         pinMode(BATTERY_ADC_PIN, INPUT);
         this->has_adc_battery = true;
         // this->i2c_supported = true;
+        #ifdef MARAUDER_FREENOVE_FNK0104B
+          // The status bar and device info only show the level when this is set.
+          this->i2c_supported = true;
+        #endif
         Serial.println(F("Battery: ADC mode"));
 
     #elif defined(HAS_AXP2101) && defined(I2C_SDA)
