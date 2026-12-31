@@ -103,6 +103,15 @@
       "esptoolChip": "esp32"
     },
     {
+      "id": "m5sticks3",
+      "displayName": "M5StickS3",
+      "aliases": ["M5Stack StickS3"],
+      "buildFlag": "MARAUDER_M5STICKS3",
+      "assetSuffix": "m5sticks3",
+      "chipFamily": "ESP32-S3",
+      "esptoolChip": "esp32s3"
+    },
+    {
       "id": "m5stack-core2-aws",
       "displayName": "M5Stack Core2 for AWS",
       "aliases": ["Core2 for AWS", "AWS IoT EduKit", "M5Stack Core2 AWS"],

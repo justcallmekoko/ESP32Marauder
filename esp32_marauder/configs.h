@@ -15,6 +15,7 @@
   //// BOARD TARGETS
   //#define MARAUDER_M5STICKC
   //#define MARAUDER_M5STICKCP2
+  //#define MARAUDER_M5STICKS3
   //#define MARAUDER_M5STACK_CORE2_AWS
   //#define MARAUDER_MINI
   //#define MARAUDER_V4
@@ -87,6 +88,8 @@
     #define HARDWARE_NAME "M5Stick-C Plus"
   #elif defined(MARAUDER_M5STICKCP2)
     #define HARDWARE_NAME "M5Stick-C Plus2"
+  #elif defined(MARAUDER_M5STICKS3)
+    #define HARDWARE_NAME "M5Stick S3"
   #elif defined(MARAUDER_M5STACK_CORE2_AWS)
     #define HARDWARE_NAME "M5Stack Core2 for AWS"
   #elif defined(MARAUDER_CARDPUTER)
@@ -189,7 +192,7 @@
       defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \
       defined(MARAUDER_V8) || defined(MARAUDER_PANCAKE) || \
       defined(MARAUDER_MINI_V3) || defined(MARAUDER_M5_NANO_C6) || \
-      defined(MARAUDER_POOM)
+      defined(MARAUDER_POOM) || defined(MARAUDER_M5STICKS3)
     #define HAS_CSI_MOTION
   #endif
 
@@ -198,7 +201,7 @@
       defined(MARAUDER_CARDPUTER_ADV) || defined(MARAUDER_M5STICKC) || \
       defined(MARAUDER_M5STICKCP2) || defined(MARAUDER_MINI) || \
       defined(MARAUDER_M5STACK_CORE2_AWS) || \
-      defined(MARAUDER_REV_FEATHER)
+      defined(MARAUDER_REV_FEATHER) || defined(MARAUDER_M5STICKS3)
     #define HAS_CSI_BUTTON_CONTROLS
   #endif
 
@@ -220,6 +223,21 @@
     #define USE_SD
     #define HAS_TEMP_SENSOR
     #define HAS_GPS
+    #define HAS_NIMBLE_2
+    #define HAS_IDF_3
+    #define HAS_DIRECT_UPLOAD
+  #endif
+
+  #ifdef MARAUDER_M5STICKS3
+    #define HAS_BATTERY
+    #define HAS_M5PM1
+    #define HAS_BT
+    #define HAS_BUTTONS
+    #define HAS_SCREEN
+    #define HAS_MINI_SCREEN
+    #define HAS_SD // External module on the Hat2-Bus
+    #define USE_SD
+    #define HAS_TEMP_SENSOR
     #define HAS_NIMBLE_2
     #define HAS_IDF_3
     #define HAS_DIRECT_UPLOAD
@@ -904,6 +922,24 @@
       #define D_PULL true
     #endif
 
+    #ifdef MARAUDER_M5STICKS3
+      // Two buttons, same navigation as the M5StickC Plus
+      #define L_BTN -1
+      #define C_BTN 11 // KEY1
+      #define U_BTN -1
+      #define R_BTN -1
+      #define D_BTN 12 // KEY2
+
+      #define HAS_D
+      #define HAS_C
+
+      #define L_PULL true
+      #define C_PULL true
+      #define U_PULL true
+      #define R_PULL true
+      #define D_PULL true
+    #endif
+
     #ifdef MARAUDER_M5STACK_CORE2_AWS
       // The Core2 exposes three capacitive zones below the visible LCD. They
       // are sampled by Display and intentionally have no GPIO assignment.
@@ -1318,6 +1354,80 @@
       #define TFT_DC 14
       #define TFT_RST 12
       #define TFT_BL 27
+      #define TOUCH_CS -1
+
+      #define SCREEN_BUFFER
+
+      #define MAX_SCREEN_BUFFER 9
+
+      #define BANNER_TEXT_SIZE 1
+
+      #ifndef TFT_WIDTH
+        #define TFT_WIDTH 135
+      #endif
+
+      #ifndef TFT_HEIGHT
+        #define TFT_HEIGHT 240
+      #endif
+
+      #define GRAPH_VERT_LIM TFT_HEIGHT/2 - 1
+
+      #define EXT_BUTTON_WIDTH 0
+
+      #define SCREEN_ORIENTATION 0
+
+      #define CHAR_WIDTH 6
+      #define SCREEN_WIDTH TFT_HEIGHT // Originally 240
+      #define SCREEN_HEIGHT TFT_WIDTH // Originally 320
+      #define HEIGHT_1 TFT_WIDTH
+      #define WIDTH_1 TFT_WIDTH
+      #define STANDARD_FONT_CHAR_LIMIT (TFT_WIDTH/6) // number of characters on a single line with normal font
+      #define TEXT_HEIGHT (TFT_HEIGHT/10) // Height of text to be printed and scrolled
+      #define BOT_FIXED_AREA 0 // Number of lines in bottom fixed area (lines counted from bottom of screen)
+      #define TOP_FIXED_AREA 48 // Number of lines in top fixed area (lines counted from top of screen)
+      #define YMAX TFT_HEIGHT // Bottom of screen area
+      #define minimum(a,b)     (((a) < (b)) ? (a) : (b))
+      //#define MENU_FONT NULL
+      #define MENU_FONT &FreeMono9pt7b // Winner
+      //#define MENU_FONT &FreeMonoBold9pt7b
+      //#define MENU_FONT &FreeSans9pt7b
+      //#define MENU_FONT &FreeSansBold9pt7b
+      #define BUTTON_SCREEN_LIMIT 6
+      #define BUTTON_ARRAY_LEN BUTTON_SCREEN_LIMIT
+      #define STATUS_BAR_WIDTH (TFT_HEIGHT/16)
+      #define LVGL_TICK_PERIOD 6
+
+      #define FRAME_X 100
+      #define FRAME_Y 64
+      #define FRAME_W 120
+      #define FRAME_H 50
+
+      // Red zone size
+      #define REDBUTTON_X FRAME_X
+      #define REDBUTTON_Y FRAME_Y
+      #define REDBUTTON_W (FRAME_W/2)
+      #define REDBUTTON_H FRAME_H
+
+      // Green zone size
+      #define GREENBUTTON_X (REDBUTTON_X + REDBUTTON_W)
+      #define GREENBUTTON_Y FRAME_Y
+      #define GREENBUTTON_W (FRAME_W/2)
+      #define GREENBUTTON_H FRAME_H
+
+      #define STATUSBAR_COLOR 0x4A49
+
+    #endif
+
+    #ifdef MARAUDER_M5STICKS3
+      #define CHAN_PER_PAGE 7
+
+      #define SCREEN_CHAR_WIDTH 40
+      #define TFT_MOSI 39
+      #define TFT_SCLK 40
+      #define TFT_CS 41
+      #define TFT_DC 45
+      #define TFT_RST 21
+      #define TFT_BL 38
       #define TOUCH_CS -1
 
       #define SCREEN_BUFFER
@@ -2745,7 +2855,7 @@
     #define BUTTON_PADDING 10
   #endif
 
-  #ifdef MARAUDER_M5STICKC
+  #if defined(MARAUDER_M5STICKC) || defined(MARAUDER_M5STICKS3)
     #define BANNER_TIME 50
     
     #define COMMAND_PREFIX "!"
@@ -2870,6 +2980,14 @@
       #define SD_CS -1
     #endif
 
+    // No slot on the board: SD module on the Hat2-Bus
+    #ifdef MARAUDER_M5STICKS3
+      #define SD_CS   7
+      #define SD_SCK  5
+      #define SD_MISO 4
+      #define SD_MOSI 6
+    #endif
+
     #if defined(MARAUDER_M5STACK_CORE2_AWS)
       #define SD_CS 4
       #define SD_SCK 18
@@ -2990,7 +3108,7 @@
 
   //// MEMORY LOWER LIMIT STUFF
   // These values are in bytes
-  #ifdef MARAUDER_M5STICKC
+  #if defined(MARAUDER_M5STICKC) || defined(MARAUDER_M5STICKS3)
     #define MEM_LOWER_LIM 10000
   #elif defined(MARAUDER_M5STACK_CORE2_AWS)
     #define MEM_LOWER_LIM 10000
@@ -3210,6 +3328,10 @@
     #if defined(MARAUDER_M5STICKC) || defined(MARAUDER_M5STICKCP2) 
       #define I2C_SDA 33
       #define I2C_SCL 22
+
+    #elif defined(MARAUDER_M5STICKS3)
+      #define I2C_SDA 47
+      #define I2C_SCL 48
 
     #elif defined(MARAUDER_M5STACK_CORE2_AWS)
       #define I2C_SDA 21

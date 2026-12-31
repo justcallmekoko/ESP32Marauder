@@ -348,6 +348,11 @@ void setup()
     delay(100);
   #endif
 
+  #ifdef HAS_M5PM1 // The LCD stays unpowered until the PMIC enables it
+    if (!m5pm1PowerInit())
+      Serial.println(F("M5PM1 init failed"));
+  #endif
+
   #if defined(MARAUDER_M5STICKCP2) // Prevent StickCP2 from turning off when disconnect USB cable
     pinMode(POWER_HOLD_PIN, OUTPUT);
     digitalWrite(POWER_HOLD_PIN, HIGH);

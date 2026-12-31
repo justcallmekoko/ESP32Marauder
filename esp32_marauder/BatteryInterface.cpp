@@ -51,6 +51,14 @@ void BatteryInterface::RunSetup() {
 
         Wire.begin(I2C_SDA, I2C_SCL);
 
+        #ifdef HAS_M5PM1
+          if (m5pm1BatteryMillivolts() >= 0) {
+            Serial.println(F("Detected M5PM1"));
+            this->has_m5pm1 = true;
+            this->i2c_supported = true;
+          }
+        #endif
+
         #ifdef HAS_IP5306
           Wire.beginTransmission(IP5306_ADDR);
           error = Wire.endTransmission();
@@ -97,6 +105,16 @@ int8_t BatteryInterface::getBatteryLevel() {
     #ifdef BATTERY_ADC_PIN
       if (this->has_adc_battery) {
         int voltage_mv = analogReadMilliVolts(BATTERY_ADC_PIN) * 2; // voltage divider ratio 2:1
+        if (voltage_mv <= 3300) return 0;
+        if (voltage_mv >= 4150) return 100;
+        return (int8_t)(((voltage_mv - 3300) * 100) / 850);
+      }
+    #endif
+
+    #ifdef HAS_M5PM1
+      if (this->has_m5pm1) {
+        int voltage_mv = m5pm1BatteryMillivolts();
+        if (voltage_mv < 0) return -1;
         if (voltage_mv <= 3300) return 0;
         if (voltage_mv >= 4150) return 100;
         return (int8_t)(((voltage_mv - 3300) * 100) / 850);
