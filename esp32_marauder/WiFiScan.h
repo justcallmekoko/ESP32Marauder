@@ -540,6 +540,9 @@ class WiFiScan
     uint16_t wardrive_weight_counts[178] = {};
     uint8_t wardrive_cycles = 0;
     bool wardrive_calibration = true;
+    // Networks heard before the first GPS fix are marked seen but not logged;
+    // the seen list is cleared once when the fix arrives so they get logged.
+    bool wardrive_had_fix = false;
     uint32_t wardrive_wifi_24 = 0;
     uint32_t wardrive_wifi_5 = 0;
     struct WardriveRecent {
@@ -1300,7 +1303,7 @@ class WiFiScan
 
     bool save_serial = false;
     void startPcap(const char* file_name);
-    void startLog(const char* file_name);
+    void startLog(const char* file_name, bool dated = true);
     void startGPX(const char* file_name);
 
     static WiFiEventId_t eventId;

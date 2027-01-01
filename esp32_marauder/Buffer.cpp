@@ -1,5 +1,6 @@
 #include "Buffer.h"
 #include "PcapHeader.h"
+#include "SystemClock.h"
 #include "lang_var.h"
 
 Buffer::Buffer(){
@@ -7,26 +8,25 @@ Buffer::Buffer(){
   bufB = (uint8_t*)malloc(BUF_SIZE);
 }
 
-void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx){
-  int i=0;
+void Buffer::createFile(const char* name, bool is_pcap, bool is_gpx, bool dated){
   String prefix = directory ? String(directory) + "/" : "/";
-  if (is_pcap) {
-    do{
-      fileName = prefix+String(name)+"_"+(String)i+".pcap";
-      i++;
-    } while(fs->exists(fileName));
-  }
-  else if ((!is_pcap) && (!is_gpx)) {
-    do{
-      fileName = prefix+String(name)+"_"+(String)i+".log";
-      i++;
-    } while(fs->exists(fileName));
+  const char* ext = is_pcap ? ".pcap" : (is_gpx ? ".gpx" : ".log");
+
+  // With the clock set from GPS: name_YYYYMMDD_HHMMSS.ext (UTC), then
+  // name_YYYYMMDD_HHMMSS_1.ext if that exists. Otherwise name_0.ext, name_1.ext...
+  char stamp[20];
+  if (dated && marauder::clock::fileStamp(stamp, sizeof(stamp))) {
+    String base = prefix + String(name) + "_" + String(stamp);
+    fileName = base + ext;
+    for (int i = 1; fs->exists(fileName); i++)
+      fileName = base + "_" + (String)i + ext;
   }
   else {
-    do{
-      fileName = prefix+String(name)+"_"+(String)i+".gpx";
+    int i = 0;
+    do {
+      fileName = prefix + String(name) + "_" + (String)i + ext;
       i++;
-    } while(fs->exists(fileName));
+    } while (fs->exists(fileName));
   }
 
   Serial.println(fileName);
@@ -59,7 +59,7 @@ void Buffer::setDirectory(const char* path) {
   directory = path;
 }
 
-void Buffer::openFile(const char* file_name, fs::FS* fs, bool serial, bool is_pcap, bool is_gpx) {
+void Buffer::openFile(const char* file_name, fs::FS* fs, bool serial, bool is_pcap, bool is_gpx, bool dated) {
   storageError = false;
   bool save_pcap = settings_obj.loadSetting<bool>("SavePCAP");
   if (!save_pcap) {
@@ -71,7 +71,7 @@ void Buffer::openFile(const char* file_name, fs::FS* fs, bool serial, bool is_pc
   this->fs = fs;
   this->serial = serial;
   if (this->fs) {
-    createFile(file_name, is_pcap, is_gpx);
+    createFile(file_name, is_pcap, is_gpx, dated);
   }
   if (this->fs || this->serial) {
     open(is_pcap);
@@ -84,8 +84,8 @@ void Buffer::pcapOpen(const char* file_name, fs::FS* fs, bool serial) {
   openFile(file_name, fs, serial, true);
 }
 
-void Buffer::logOpen(const char* file_name, fs::FS* fs, bool serial) {
-  openFile(file_name, fs, serial, false);
+void Buffer::logOpen(const char* file_name, fs::FS* fs, bool serial, bool dated) {
+  openFile(file_name, fs, serial, false, false, dated);
 }
 
 void Buffer::gpxOpen(const char* file_name, fs::FS* fs, bool serial) {
