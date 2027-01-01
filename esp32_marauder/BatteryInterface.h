@@ -18,6 +18,10 @@
   #include "XPowersLib.h"
 #endif
 
+#ifdef HAS_M5PM1
+  #include "M5PM1.h"
+#endif
+
 #ifdef HAS_AXP192
   #include "AXP192.h"
   AXP192 axp192_obj;
@@ -61,6 +65,7 @@ class BatteryInterface {
     bool has_axp2101_gauge = false;
     bool has_axp2101 = false;
     bool has_adc_battery = false;
+    bool has_m5pm1 = false;
 
     BatteryInterface();
 
